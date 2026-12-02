@@ -14,8 +14,8 @@ export const BAKE_VERTEX = /* glsl */`
   }
 `;
 
-export function bakeField(renderer, { fragmentShader, uniforms, res, format, type, filter }) {
-  const target = new THREE.WebGLRenderTarget(res, res, {
+export function bakeField(renderer, { fragmentShader, uniforms, res, width = res, format, type, filter }) {
+  const target = new THREE.WebGLRenderTarget(width, res, {
     format, type,
     minFilter: filter, magFilter: filter,
     wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping,

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { NOISE_GLSL } from './noise.glsl.js';
-import { SUN, MIST, PALETTE, CIRRUS, WORLD } from './config.js';
+import { SUN, MIST, PALETTE, CIRRUS, WORLD, glslFloat } from './config.js';
 
 // The atmosphere is one GLSL function, `skyColor(dir)`, shared by every
 // material in the world. Mist colour is *defined* as skyColor along the view
@@ -40,7 +40,7 @@ float cirrusDensity(vec3 dir) {
   float warp = fbm(p * 0.5) - 0.5;                   // bend the streaks
   float d = fbm(p + vec2(warp * 1.6, warp * 0.4));
   d = smoothstep(uCirrus.y, uCirrus.y + 0.22, d);
-  return d * smoothstep(0.012, 0.16, up) * smoothstep(1.0, 0.55, up);
+  return d * smoothstep(0.012, 0.16, up) * (1.0 - smoothstep(0.55, 1.0, up));
 }
 
 vec3 skyColor(vec3 dir) {
@@ -66,11 +66,12 @@ vec3 skyColor(vec3 dir) {
 
   // Belt of Venus — the pink band opposite the sun, and the earth's shadow
   // rising underneath it. This is the real reason the east goes violet.
-  float band  = exp(-pow((h - 0.06) / 0.08, 2.0));
-  float anti  = smoothstep(0.4, -0.9, w);
+  float bandHeight = (h - 0.06) / 0.08;
+  float band = exp(-bandHeight * bandHeight);
+  float anti  = (1.0 - smoothstep(-0.9, 0.4, w));
   col += uBelt * band * anti * 1.25;
 
-  float shadow = smoothstep(0.05, -0.03, h) * smoothstep(0.15, -0.85, w);
+  float shadow = (1.0 - smoothstep(-0.03, 0.05, h)) * (1.0 - smoothstep(-0.85, 0.15, w));
   col = mix(col, uEarthShadow, shadow * 0.6);
 
   // Cirrus, lit from beneath by a sun that is nearly on the horizon
@@ -94,8 +95,8 @@ vec3 skyColor(vec3 dir) {
 
   // Below the horizon: stay near the haze colour so distant land dissolves
   // into it rather than hitting a hard edge.
-  col = mix(col, mix(hazeCol * 0.5, uGroundCol, smoothstep(0.0, -0.22, h)),
-            smoothstep(0.005, -0.02, h));
+  col = mix(col, mix(hazeCol * 0.5, uGroundCol, (1.0 - smoothstep(-0.22, 0.0, h))),
+            (1.0 - smoothstep(-0.02, 0.005, h)));
 
   return col;
 }
@@ -110,7 +111,7 @@ vec3 applyAerial(vec3 color, vec3 worldPos, vec3 camPos) {
   vec3 rd = ray / dist;
 
   float H = uMist.y / 0.6931472;                       // half-height -> e-fold
-  float baseline = uMist.x * exp(-(camPos.y - ${WORLD.valleyFloorY.toFixed(1)}) / H);
+  float baseline = uMist.x * exp(-(camPos.y - ${glslFloat(WORLD.valleyFloorY)}) / H);
 
   float optical;
   if (abs(rd.y) < 1e-4) {

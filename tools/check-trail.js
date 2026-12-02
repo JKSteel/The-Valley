@@ -5,14 +5,16 @@
 // roughness and route quality are tightly coupled, and it is easy to make the
 // range look better while quietly making the track a scramble.
 
-import { solveRidgeTrail } from '../src/trail-route.js';
-import { terrainHeight } from './terrain-mirror.js';
+import { solveRidgeTrail, treadPositions } from '../src/trail-route.js';
+import { TRAIL } from '../src/config.js';
+import { createGroundSampler } from './terrain-mirror.js';
 
 const deg = (grade) => Math.atan(grade) * 180 / Math.PI;
 const pct = (n, d) => ((n / d) * 100).toFixed(0) + '%';
 
 const t0 = Date.now();
-const { points, stats } = solveRidgeTrail(terrainHeight);
+const ground = createGroundSampler();
+const { points, stats } = solveRidgeTrail(ground);
 const elapsed = Date.now() - t0;
 
 console.log(`solved ${points.length} stations in ${elapsed} ms\n`);
@@ -29,14 +31,27 @@ console.log(`  mean below crest ${stats.meanBelowCrest.toFixed(0)} m`);
 // Thresholds pitched at a DOC alpine tramping track: sustained walking grade,
 // pinches that are steep but not scrambling, and a line that stays on the
 // skyline rather than escaping to easier ground below.
+const ribbon = treadPositions(points);
+const midpoint = (i, axis) => (ribbon[6 * i + axis] + ribbon[6 * i + 3 + axis]) / 2;
+let maxTread = 0, maxWalk = 0;
+for (let i = 0; i < points.length; i++) {
+  const j = (i + 1) % points.length;
+  const x = midpoint(i, 0), z = midpoint(i, 2);
+  const nextX = midpoint(j, 0), nextZ = midpoint(j, 2);
+  const run = Math.hypot(nextX - x, nextZ - z);
+  maxTread = Math.max(maxTread, Math.abs(midpoint(j, 1) - midpoint(i, 1)) / run);
+  maxWalk = Math.max(maxWalk, Math.abs(ground(nextX, nextZ) - ground(x, z)) / run);
+}
+console.log(`  finished tread   ${deg(maxTread).toFixed(3)} deg, walking surface ${deg(maxWalk).toFixed(3)} deg`);
+
 const checks = [
   ['closes the loop',       Math.hypot(points[0].x - points.at(-1).x,
-                                       points[0].z - points.at(-1).z) < 400],
+                                       points[0].z - points.at(-1).z) <= TRAIL.station + 1e-6],
   ['median grade < 10 deg', deg(stats.medianGrade) < 10],
   ['95th pct < 24 deg',     deg(stats.p95Grade) < 24],
   ['99th pct < 26 deg',     deg(stats.p99Grade) < 26],
-  ['nothing above the cap',
-    Math.atan(stats.steepestGrade) <= Math.atan(stats.gradeCap) + 1e-6],
+  ['finished tread within configured cap', maxTread <= TRAIL.maxGrade + 1e-6],
+  ['walking surface within configured cap', maxWalk <= TRAIL.maxGrade + 1e-6],
   ['stays near the crest',  stats.meanBelowCrest < 320],
   ['ascent is plausible',   stats.ascent > 1500 && stats.ascent < 30000],
 ];

@@ -55,7 +55,7 @@ const GodRaysShader = {
 
       // Fade as the sun approaches the screen edge, or the shafts pop.
       vec2 d = abs(uSunUV - 0.5);
-      float edge = smoothstep(0.85, 0.42, max(d.x, d.y));
+      float edge = 1.0 - smoothstep(0.42, 0.85, max(d.x, d.y));
 
       gl_FragColor = vec4(scene.rgb + shafts * uStrength * edge, scene.a);
     }
@@ -109,7 +109,6 @@ const FinalShader = {
 
 export class Post {
   constructor(renderer, scene, camera) {
-    this.renderer = renderer;
     this.camera = camera;
 
     const size = renderer.getSize(new THREE.Vector2());
@@ -134,10 +133,10 @@ export class Post {
 
   update(elapsed, sunDir) {
     // Project a point far along the sun direction into screen space.
+    this.camera.getWorldDirection(this._fwd);
     this._v.copy(this.camera.position).addScaledVector(sunDir, 20000).project(this.camera);
     this.godrays.uniforms.uSunUV.value.set(this._v.x * 0.5 + 0.5, this._v.y * 0.5 + 0.5);
 
-    this.camera.getWorldDirection(this._fwd);
     this.godrays.uniforms.uVisible.value = this._fwd.dot(sunDir) > 0.0 ? 1 : 0;
 
     this.final.uniforms.uTime.value = elapsed;
@@ -145,7 +144,6 @@ export class Post {
 
   setSize(w, h) {
     this.composer.setSize(w, h);
-    this.bloom.setSize(w, h);
   }
 
   render(dt) { this.composer.render(dt); }

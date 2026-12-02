@@ -4,9 +4,10 @@
 // origin. Height is f(radius, angle): a hand-authored radial profile that noise
 // perturbs but never overrides. Radii below are the profile's control points.
 
-export const WORLD = {
-  seed: 20260728,
+// GLSL needs a decimal point on integer float literals and full precision on tunables.
+export const glslFloat = n => Number.isInteger(n) ? n.toFixed(1) : String(n);
 
+export const WORLD = {
   // Radial profile control points (metres from centre).
   // The floor is genuinely flat out to valleyRadius — ~113 km² of it — and the
   // climb is deferred to the foothill band so the mountains read as a wall
@@ -15,15 +16,13 @@ export const WORLD = {
   foothillRadius: 6800,   // gentle rise begins
   ridgeRadius:   10500,   // the crest — the trail follows this band
   coastRadius:   15000,   // outer slope meets the sea
-  oceanRadius:   28000,   // rough ocean
   iceWallRadius: 36000,   // ice wall, encircling
 
   valleyFloorY:     40,
   ridgePeakY:     2200,   // must out-climb the valley mist by a wide margin
 
-  // The tallest the wall can be and still sit below the lowest saddle on the
-  // rim — 405 m of clearance. Above about 5200 m it breaks the skyline from
-  // the valley floor and the reveal is gone. See tools/check-reveal.js.
+  // Wall height is measured from its submerged base. Check its varying crest
+  // against the mountain skyline with tools/check-reveal.js.
   iceWallHeight:  4800,
   iceWallBase:    -300,   // sunk, so it rises straight out of the water
 };
@@ -32,8 +31,7 @@ export const WORLD = {
 // Ocean and ice wall must be invisible from the valley floor and visible from
 // the ridge. Two mechanisms enforce it:
 //   1. OCCLUSION — the mountain ring blocks the sight line. Load-bearing, and
-//      independent of the weather: the lowest saddle clears the worst-case
-//      sight line by over a kilometre.
+//      independent of the weather: the rim clears even the sight line to the shelf crest.
 //   2. MIST — haze finishes off whatever occlusion leaves. At the current
 //      density this is a supporting player, not the mechanism.
 // halfHeight is what opens the view as you climb: density falls with altitude,
@@ -112,10 +110,8 @@ export const MOUNTAIN = {
   octaves:       8,
   baseFrequency: 0.00055,
 
-  // Peaks reach ~2971 m and the trail tops out at 2614 m, so the snow line has
-  // to live in that window: high enough that the track is never buried, low
-  // enough that the summits actually catch the sunset. This puts snow on
-  // roughly the top 3% of the mountain band.
+  // Snow on the high summits catches the sunset. Check its coverage with
+  // tools/check-biomes.js after changing the mountain profile.
   snowLine: 2640,
   snowFull: 2900,
 };
@@ -136,8 +132,7 @@ export const TRAIL = {
                         // A hard cap, not a penalty: a track builder refuses
                         // ground above a grade rather than pricing it in. The
                         // solver relaxes this only if no route exists at all.
-                        // It also bounds the smoothing pass, which is the only
-                        // thing that ever made this route steep.
+                        // The final ribbon and the smoothing pass use the same stations.
   smoothPasses:     12,
   width:           2.6, // tread, metres
   lift:           0.12, // above the ground, to beat z-fighting

@@ -1,202 +1,171 @@
 import { WORLD, TRAIL } from './config.js';
 
-// Solves the ridge trail as a least-cost closed loop through the mountain band.
-//
-// The route is constrained to advance monotonically in azimuth, which turns
-// what would be a cyclic shortest-path problem into a layered DAG — plain
-// dynamic programming over 1024 angular layers, no priority queue needed. The
-// loop is closed by running the DP once per starting radius and keeping the
-// run that returns to where it began.
-//
-// No three.js import here on purpose: the route is pure geometry, so it stays
-// verifiable from node.
+// Search a polar grid for a closed route. Evaluate each transition at the same
+// spacing and across the same ribbon the renderer builds, including the seam.
+export function solveRidgeTrail(sampleHeight, settings = TRAIL, ridgeRadius = WORLD.ridgeRadius) {
+  const { angularSamples: angles, radialCells: cells, maxLateralStep: reach } = settings;
+  const half = settings.width / 2;
+  function section(x, z) {
+    // Radial cross-sections have one orientation at a shared endpoint,
+    // independent of which incoming/outgoing segment the solver chooses.
+    const scale = half / Math.hypot(x, z);
+    const dx = x * scale, dz = z * scale;
+    const left = sampleHeight(x - dx, z - dz), right = sampleHeight(x + dx, z + dz);
+    return { x, z, dx, dz, left, right, ground: sampleHeight(x, z), h: (left + right) / 2 };
+  }
 
-export function solveRidgeTrail(sampleHeight) {
-  const A = TRAIL.angularSamples;
-  const R = TRAIL.radialCells;
-  const rMin = WORLD.ridgeRadius - TRAIL.bandHalfWidth;
-  const rMax = WORLD.ridgeRadius + TRAIL.bandHalfWidth;
-  const dr = (rMax - rMin) / (R - 1);
-
-  // --- sample the band ----------------------------------------------------
-  const X = new Float64Array(A * R);
-  const Z = new Float64Array(A * R);
-  const H = new Float64Array(A * R);
-  const crest = new Float64Array(A);
-
-  for (let a = 0; a < A; a++) {
-    const th = (a / A) * Math.PI * 2;
-    const ct = Math.cos(th), st = Math.sin(th);
+  const grid = [], crest = new Float64Array(angles);
+  const inner = ridgeRadius - settings.bandHalfWidth;
+  const step = 2 * settings.bandHalfWidth / (cells - 1);
+  for (let a = 0; a < angles; a++) {
+    const angle = 2 * Math.PI * a / angles;
+    const ux = Math.cos(angle), uz = Math.sin(angle);
     let highest = -Infinity;
-
-    for (let i = 0; i < R; i++) {
-      const r = rMin + i * dr;
-      const k = a * R + i;
-      X[k] = ct * r;
-      Z[k] = st * r;
-      H[k] = sampleHeight(X[k], Z[k]);
-      if (H[k] > highest) highest = H[k];
+    for (let i = 0; i < cells; i++) {
+      const r = inner + i * step;
+      const point = section(r * ux, r * uz);
+      grid.push(point);
+      highest = Math.max(highest, point.h);
     }
     crest[a] = highest;
   }
 
-  // --- cost of one station-to-station step --------------------------------
-  // Distance travelled in 3D, multiplied by a steepness penalty, plus a pull
-  // toward the skyline. Squaring the gradient is what produces sidling: two
-  // gentle steps cost far less than one steep one.
-  let gradeCap = TRAIL.maxGrade;
+  // When output is supplied, emit exactly the stations that passed the test.
+  // Each edge owns its start and omits its end, including the wrap to angle 0.
+  function edgeCost(p, q, gradeCap, output) {
+    const dx = q.x - p.x, dz = q.z - p.z;
+    const distance = Math.hypot(dx, dz);
+    if (Math.abs(q.h - p.h) > gradeCap * distance) return Infinity;
+    const count = Math.max(1, Math.ceil(distance / settings.station));
+    const spacing = distance / count;
+    let previous = p, cost = 0;
+    for (let i = 1; i <= count; i++) {
+      const point = i === count ? q : section(p.x + dx * i / count, p.z + dz * i / count);
+      const grade = (point.h - previous.h) / spacing;
+      if (Math.abs(grade) > gradeCap || Math.abs(point.ground - previous.ground) > gradeCap * spacing) return Infinity;
+      cost += spacing * Math.sqrt(1 + grade * grade) * (1 + settings.slopeWeight * grade * grade);
+      if (output) output.push(previous);
+      previous = point;
+    }
+    return cost;
+  }
 
-  const stepCost = (k0, k1, a1) => {
-    const dx = X[k1] - X[k0], dz = Z[k1] - Z[k0], dh = H[k1] - H[k0];
-    const horiz = Math.hypot(dx, dz);
-    const slope = horiz > 0 ? Math.abs(dh) / horiz : 0;
+  const width = 2 * reach + 1;
+  const costs = new Float64Array(grid.length * width);
+  const back = new Uint16Array(grid.length);
+  let current = new Float64Array(cells), next = new Float64Array(cells);
 
-    if (slope > gradeCap) return Infinity;   // refused outright, not priced in
-
-    const ds = Math.hypot(horiz, dh);
-    return ds * (1 + TRAIL.slopeWeight * slope * slope)
-         + TRAIL.crestWeight * (crest[a1] - H[k1]);
-  };
-
-  // --- dynamic programme --------------------------------------------------
-  const K = TRAIL.maxLateralStep;
-  const cur = new Float64Array(R);
-  const nxt = new Float64Array(R);
-
-  // start < 0 means "begin anywhere", used for the burn-in lap.
-  const runDP = (start, back, laps = 1) => {
-    if (start < 0) cur.fill(0);
-    else { cur.fill(Infinity); cur[start] = 0; }
-
-    for (let s = 0; s < A * laps; s++) {
-      const a0 = s % A, a1 = (s + 1) % A;
-      nxt.fill(Infinity);
-
-      for (let i = 0; i < R; i++) {
-        const c = cur[i];
-        if (c === Infinity) continue;
-        const k0 = a0 * R + i;
-
-        for (let d = -K; d <= K; d++) {
-          const j = i + d;
-          if (j < 0 || j >= R) continue;
-
-          const t = c + stepCost(k0, a1 * R + j, a1);
-          if (t < nxt[j]) {
-            nxt[j] = t;
-            if (back) back[s * R + j] = i;
+  function search(start, gradeCap) {
+    current.fill(start < 0 ? 0 : Infinity);
+    if (start >= 0) current[start] = 0;
+    for (let a = 0; a < angles; a++) {
+      const following = (a + 1) % angles;
+      next.fill(Infinity);
+      for (let i = 0; i < cells; i++) {
+        if (!Number.isFinite(current[i])) continue;
+        const from = a * cells + i;
+        for (let j = Math.max(0, i - reach); j <= Math.min(cells - 1, i + reach); j++) {
+          const to = following * cells + j;
+          const key = from * width + j - i + reach;
+          if (costs[key] === 0) {
+            const p = grid[from], q = grid[to];
+            const pull = settings.crestWeight * (crest[following] - q.h);
+            // The constant-grade chord is a lower bound on both 3D distance
+            // and the convex slope cost. Skip the fine samples if it already loses.
+            const run = Math.hypot(q.x - p.x, q.z - p.z), rise = q.h - p.h;
+            const grade = rise / run;
+            const lowerBound = Math.hypot(run, rise) * (1 + settings.slopeWeight * grade * grade);
+            if (current[i] + lowerBound + pull >= next[j]) continue;
+            costs[key] = edgeCost(p, q, gradeCap) + pull;
+          }
+          const total = current[i] + costs[key];
+          if (total < next[j]) {
+            next[j] = total;
+            back[to] = i;
           }
         }
       }
-      cur.set(nxt);
+      [current, next] = [next, current];
     }
-    return start < 0 ? -1 : cur[start];
-  };
-
-  // Two unrolled laps from a uniform start. After a full lap the DP has
-  // forgotten where it began, so the cheapest state at the end is a radius the
-  // optimal cycle actually passes through. That replaces running the whole
-  // solve once per starting radius — an R-fold saving, spent on resolution
-  // instead, which is what the route was actually short of.
-  // A cap that admits no closed route is worse than a steep one, so relax it
-  // until a loop exists. In practice the first value holds.
-  const back = new Uint16Array(A * R);
-  let bestStart = 0;
-
-  for (const cap of [TRAIL.maxGrade, TRAIL.maxGrade * 1.25, TRAIL.maxGrade * 1.6, Infinity]) {
-    gradeCap = cap;
-
-    runDP(-1, null, 2);
-    bestStart = 0;
-    for (let i = 1; i < R; i++) if (cur[i] < cur[bestStart]) bestStart = i;
-
-    if (Number.isFinite(runDP(bestStart, back))) break;
-    if (cap === Infinity) throw new Error('no closed ridge route exists');
-  }
-  const usedGradeCap = gradeCap;
-
-  const radial = new Int32Array(A);
-  let j = bestStart;
-  for (let s = A - 1; s >= 0; s--) {
-    radial[(s + 1) % A] = j;
-    j = back[s * R + j];
   }
 
-  // --- smooth -------------------------------------------------------------
-  // The DP walks a staircase of discrete cells and wants easing out. A plain
-  // box filter is not safe to use for it: smoothing the radius moves the line
-  // sideways onto terrain the solver never evaluated, and re-sampling height
-  // there reintroduces exactly the steep pinches the grade cap refused. Every
-  // degree of steepness in this route once came from that.
-  //
-  // So relax toward the neighbours only where doing so does not steepen the
-  // tread. Flat ground smooths freely; steep ground keeps the solved line.
-  const radii = Float64Array.from(radial, (i) => rMin + i * dr);
-  const at = (a, r) => {
-    const th = (a / A) * Math.PI * 2;
-    const x = Math.cos(th) * r, z = Math.sin(th) * r;
-    return { x, z, h: sampleHeight(x, z) };
-  };
+  let start = -1, gradeCap = settings.maxGrade;
+  for (const cap of [settings.maxGrade, settings.maxGrade * 1.25, settings.maxGrade * 1.6, Infinity]) {
+    costs.fill(0);
+    search(-1, cap);
+    // Every closed loop must end at a radius reached by the unrestricted lap.
+    // Try likely starts first, then exhaust the others before relaxing the cap.
+    const candidates = Array.from(current, (cost, i) => ({ cost, i }))
+      .filter(c => Number.isFinite(c.cost)).sort((a, b) => a.cost - b.cost);
+    for (const candidate of candidates) {
+      search(candidate.i, cap);
+      if (Number.isFinite(current[candidate.i])) {
+        start = candidate.i;
+        break;
+      }
+    }
+    if (start >= 0) { gradeCap = cap; break; }
+  }
+  if (start < 0) throw new Error('No closed ridge route exists');
 
-  const gradeBetween = (p, q) => {
-    const horiz = Math.hypot(q.x - p.x, q.z - p.z);
-    return horiz > 0 ? Math.abs(q.h - p.h) / horiz : 0;
-  };
+  const route = new Array(angles);
+  let j = start;
+  for (let a = angles - 1; a >= 0; a--) {
+    const following = (a + 1) % angles;
+    route[following] = grid[following * cells + j];
+    j = back[following * cells + j];
+  }
 
-  for (let pass = 0; pass < TRAIL.smoothPasses; pass++) {
-    for (let a = 0; a < A; a++) {
-      const prev = (a - 1 + A) % A, next = (a + 1) % A;
-      const target = (radii[prev] + radii[next]) * 0.5;
-      const candidate = radii[a] + (target - radii[a]) * 0.5;
-      if (Math.abs(candidate - radii[a]) < 0.05) continue;
-
-      const before = Math.max(gradeBetween(at(prev, radii[prev]), at(a, radii[a])),
-                              gradeBetween(at(a, radii[a]), at(next, radii[next])));
-      const c = at(a, candidate);
-      const after = Math.max(gradeBetween(at(prev, radii[prev]), c),
-                             gradeBetween(c, at(next, radii[next])));
-
-      if (after <= Math.max(before, usedGradeCap)) radii[a] = candidate;
+  for (let pass = 0; pass < settings.smoothPasses; pass++) {
+    for (let a = 0; a < angles; a++) {
+      const p = route[(a - 1 + angles) % angles], q = route[(a + 1) % angles], old = route[a];
+      const radius = Math.hypot(old.x, old.z);
+      const target = (Math.hypot(p.x, p.z) + Math.hypot(q.x, q.z)) / 2;
+      if (Math.abs(target - radius) < 0.1) continue;
+      const scale = (radius + target) / (2 * radius);
+      const candidate = section(old.x * scale, old.z * scale);
+      if (Number.isFinite(edgeCost(p, candidate, gradeCap)) &&
+          Number.isFinite(edgeCost(candidate, q, gradeCap))) route[a] = candidate;
     }
   }
 
   const points = [];
-  for (let a = 0; a < A; a++) points.push(at(a, radii[a]));
-
-  return { points, stats: { ...routeStats(points, crest), gradeCap: usedGradeCap } };
+  let belowCrest = 0;
+  for (let a = 0; a < angles; a++) {
+    edgeCost(route[a], route[(a + 1) % angles], gradeCap, points);
+    belowCrest += crest[a] - route[a].h;
+  }
+  return { points, stats: { ...routeStats(points), meanBelowCrest: belowCrest / angles, gradeCap } };
 }
 
-function routeStats(points, crest) {
-  const n = points.length;
-  let length = 0, ascent = 0, descent = 0, steepest = 0, belowCrest = 0;
-
-  for (let i = 0; i < n; i++) {
-    const p = points[i], q = points[(i + 1) % n];
+function routeStats(points) {
+  let length = 0, ascent = 0, descent = 0, minY = Infinity, maxY = -Infinity;
+  const grades = points.map((p, i) => {
+    const q = points[(i + 1) % points.length];
     const horiz = Math.hypot(q.x - p.x, q.z - p.z);
     const dh = q.h - p.h;
-
     length += Math.hypot(horiz, dh);
     if (dh > 0) ascent += dh; else descent -= dh;
-
-    const grade = horiz > 0 ? Math.abs(dh) / horiz : 0;
-    if (grade > steepest) steepest = grade;
-    belowCrest += crest[i] - p.h;
-  }
-
-  const grades = points.map((p, i) => {
-    const q = points[(i + 1) % n];
-    const horiz = Math.hypot(q.x - p.x, q.z - p.z);
-    return horiz > 0 ? Math.abs(q.h - p.h) / horiz : 0;
+    minY = Math.min(minY, p.h);
+    maxY = Math.max(maxY, p.h);
+    return Math.abs(dh) / horiz;
   }).sort((a, b) => a - b);
+  const percentile = p => grades[Math.floor(grades.length * p)];
+  return { length, ascent, descent, minY, maxY, steepestGrade: grades.at(-1),
+           medianGrade: percentile(0.5), p95Grade: percentile(0.95), p99Grade: percentile(0.99) };
+}
 
-  return {
-    length, ascent, descent,
-    minY: Math.min(...points.map((p) => p.h)),
-    maxY: Math.max(...points.map((p) => p.h)),
-    steepestGrade: steepest,
-    medianGrade: grades[Math.floor(n / 2)],
-    p95Grade: grades[Math.floor(n * 0.95)],
-    p99Grade: grades[Math.floor(n * 0.99)],
-    meanBelowCrest: belowCrest / n,
-  };
+// Used by both the WebGL mesh and the offline grade check.
+export function treadPositions(points) {
+  const positions = new Float32Array(points.length * 6);
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i], o = i * 6;
+    positions[o] = p.x - p.dx;
+    positions[o + 1] = p.left + TRAIL.lift;
+    positions[o + 2] = p.z - p.dz;
+    positions[o + 3] = p.x + p.dx;
+    positions[o + 4] = p.right + TRAIL.lift;
+    positions[o + 5] = p.z + p.dz;
+  }
+  return positions;
 }

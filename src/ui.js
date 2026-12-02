@@ -67,6 +67,8 @@ export function createUI(atmosphere, post, terrain) {
     name.textContent = label;
 
     const input = document.createElement('input');
+    input.id = 'control-' + label.toLowerCase().replaceAll(' ', '-');
+    row.htmlFor = input.id;
     Object.assign(input, { type: 'range', min, max, step, value: get() });
 
     const show = (v) => { readout.textContent = fmt(v); };
@@ -97,7 +99,7 @@ export function createUI(atmosphere, post, terrain) {
   host.append(reset);
 
   window.addEventListener('keydown', (e) => {
-    if (e.code !== 'KeyH') return;
+    if (e.code !== 'KeyH' || e.repeat) return;
     const opened = panel.classList.toggle('hidden') === false;
     // Pointer lock hides the cursor, so an open panel is unusable while the
     // camera still owns the mouse. Clicking the world re-locks.
@@ -120,12 +122,15 @@ export function createUI(atmosphere, post, terrain) {
       if (acc > 0.5) { fps = frames / acc; acc = 0; frames = 0; }
 
       const h = controls.heading;
-      compass.textContent = `${cardinal(h)}  ${h.toFixed(0).padStart(3, '0')}°`;
+      const heading = `${cardinal(h)}  ${h.toFixed(0).padStart(3, '0')}°`;
+
+      if (compass.textContent !== heading) compass.textContent = heading;
 
       const p = controls.camera.position;
-      stats.textContent =
+      const status =
         `${fps.toFixed(0)} fps  ·  ${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}` +
         `  ·  ${controls.flying ? 'fly' : 'walk'}`;
+      if (stats.textContent !== status) stats.textContent = status;
     },
   };
 }

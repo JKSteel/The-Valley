@@ -1,33 +1,42 @@
-// Zero-dependency static server. ES modules are blocked over file:// by CORS,
-// so the page has to be served over http. Run: node serve.js
+// Run with node serve.js and open the printed loopback URL.
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { extname, normalize, join } from 'node:path';
+import { readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 
-const PORT = process.env.PORT || 5173;
-const ROOT = import.meta.dirname;
+const root = import.meta.dirname;
+const assets = new Map([['/', 'index.html'], ['/index.html', 'index.html']]);
+for (const entry of await readdir(join(root, 'src'), { withFileTypes: true })) {
+  if (entry.isFile() && entry.name.endsWith('.js')) {
+    assets.set('/src/' + entry.name, join('src', entry.name));
+  }
+}
 
-const TYPES = {
-  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
-  '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg',
-  '.glsl': 'text/plain', '.ico': 'image/x-icon',
-};
+const server = createServer(async (req, res) => {
+  let pathname;
+  try {
+    pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  } catch {
+    res.writeHead(400).end('invalid URL');
+    return;
+  }
 
-createServer(async (req, res) => {
-  let path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  if (path === '/') path = '/index.html';
-
-  // Keep requests inside ROOT
-  const file = join(ROOT, normalize(path).replace(/^(\.\.[/\\])+/, ''));
+  const asset = assets.get(pathname);
+  if (!asset) {
+    res.writeHead(404).end('not found');
+    return;
+  }
 
   try {
-    const body = await readFile(file);
+    const body = await readFile(join(root, asset));
     res.writeHead(200, {
-      'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
+      'Content-Type': asset.endsWith('.js') ? 'text/javascript' : 'text/html',
       'Cache-Control': 'no-cache',
     });
     res.end(body);
   } catch {
     res.writeHead(404).end('not found');
   }
-}).listen(PORT, () => console.log(`The Valley — http://localhost:${PORT}`));
+});
+server.listen(Number(process.env.PORT ?? 5173), '127.0.0.1', () => {
+  console.log(`The Valley — http://127.0.0.1:${server.address().port}`);
+});

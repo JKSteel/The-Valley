@@ -62,6 +62,6 @@ export function createOcean(atmosphere) {
 
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
-  mesh.renderOrder = -1;      // terrain draws over it wherever land is above sea level
+  mesh.renderOrder = 1;       // let opaque land reject hidden water fragments
   return mesh;
 }

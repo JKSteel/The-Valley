@@ -1,39 +1,19 @@
 import * as THREE from 'three';
 import { ATMOSPHERE_GLSL } from './atmosphere.js';
 import { GROUND_LIGHT_GLSL } from './ground-light.glsl.js';
-import { RENDER_RES } from './heightfield.js';
-import { solveRidgeTrail } from './trail-route.js';
+import { CELL } from './ground-grid.js';
+import { solveRidgeTrail, treadPositions } from './trail-route.js';
 import { TRAIL } from './config.js';
 
-// The route comes from trail-route.js; this file only turns it into geometry.
-//
-// Both the tread and the markers sample the same height texture the terrain
-// does, in their own vertex shaders. That is what keeps them welded to the
-// rendered surface: nothing here relies on the coarser CPU heightmap the route
-// was solved against.
-
-const HEIGHT_SAMPLE = /* glsl */`
-  uniform sampler2D uHeight;
-  uniform vec2 uField;        // world min, world size
-
-  float groundAt(vec2 wxz) {
-    return texture2D(uHeight, (wxz - uField.x) / uField.y).r;
-  }
-`;
-
 const TREAD_VERTEX = /* glsl */`
-  ${HEIGHT_SAMPLE}
-  uniform float uLift;
-
   attribute float aAcross;    // -1 .. 1 across the tread
 
   varying vec3  vWorldPos;
   varying float vAcross;
 
   void main() {
-    vec2 wxz = position.xz;
     vAcross = aAcross;
-    vWorldPos = vec3(wxz.x, groundAt(wxz) + uLift, wxz.y);
+    vWorldPos = position;
     gl_Position = projectionMatrix * viewMatrix * vec4(vWorldPos, 1.0);
   }
 `;
@@ -41,7 +21,8 @@ const TREAD_VERTEX = /* glsl */`
 const TREAD_FRAGMENT = /* glsl */`
   ${ATMOSPHERE_GLSL}
   ${GROUND_LIGHT_GLSL}
-  ${HEIGHT_SAMPLE}
+  uniform sampler2D uHeight;
+  uniform vec2 uField;
   uniform float uTexel;
 
   varying vec3  vWorldPos;
@@ -70,9 +51,6 @@ const TREAD_FRAGMENT = /* glsl */`
 `;
 
 const MARKER_VERTEX = /* glsl */`
-  ${HEIGHT_SAMPLE}
-
-  attribute vec2 aBase;       // marker footing, world XZ
   attribute vec3 aTint;
 
   varying vec3 vWorldPos;
@@ -80,10 +58,9 @@ const MARKER_VERTEX = /* glsl */`
   varying vec3 vNormal;
 
   void main() {
-    vec2 wxz = aBase + position.xz;
     vTint = aTint;
     vNormal = normal;
-    vWorldPos = vec3(wxz.x, groundAt(aBase) + position.y, wxz.y);
+    vWorldPos = position;
     gl_Position = projectionMatrix * viewMatrix * vec4(vWorldPos, 1.0);
   }
 `;
@@ -113,27 +90,20 @@ const MARKER_FRAGMENT = /* glsl */`
 
 export class Trail {
   constructor(atmosphere, heightfield, terrain) {
-    const { points, stats } = solveRidgeTrail((x, z) => heightfield.sample(x, z));
-    this.stats = stats;
-
-    // Centripetal Catmull-Rom removes the DP's residual staircase and gives
-    // even spacing along the loop in one step.
-    const curve = new THREE.CatmullRomCurve3(
-      points.map((p) => new THREE.Vector3(p.x, 0, p.z)), true, 'centripetal');
-
-    const stations = Math.max(256, Math.round(stats.length / TRAIL.station));
-    this.path = curve.getSpacedPoints(stations).slice(0, stations);
+    const { points, stats } = solveRidgeTrail(heightfield.sample);
+    this.path = points;
+    if (stats.gradeCap > TRAIL.maxGrade) console.warn('Ridge trail required a relaxed grade cap', stats.gradeCap);
 
     const shared = {
       uHeight: { value: heightfield.texture },
       uField:  { value: new THREE.Vector2(heightfield.min, heightfield.size) },
-      uTexel:  { value: heightfield.size / RENDER_RES },
+      uTexel:  { value: CELL },
       ...terrain.groundUniforms,
     };
 
     this.group = new THREE.Group();
     this.group.add(this._buildTread(atmosphere, shared));
-    this.group.add(this._buildMarkers(atmosphere, shared));
+    this.group.add(this._buildMarkers(atmosphere, terrain.groundUniforms));
   }
 
   _tangent(i) {
@@ -146,21 +116,12 @@ export class Trail {
 
   _buildTread(atmosphere, shared) {
     const n = this.path.length;
-    const half = TRAIL.width / 2;
 
-    const positions = new Float32Array(n * 2 * 3);
+    const positions = treadPositions(this.path);
     const across = new Float32Array(n * 2);
-
     for (let i = 0; i < n; i++) {
-      const p = this.path[i];
-      const [tx, tz] = this._tangent(i);
-      // Perpendicular in the ground plane.
-      const px = tz * half, pz = -tx * half;
-
-      const o = i * 6;
-      positions[o]     = p.x - px; positions[o + 1] = 0; positions[o + 2] = p.z - pz;
-      positions[o + 3] = p.x + px; positions[o + 4] = 0; positions[o + 5] = p.z + pz;
-      across[i * 2] = -1; across[i * 2 + 1] = 1;
+      across[i * 2] = -1;
+      across[i * 2 + 1] = 1;
     }
 
     const index = [];
@@ -177,7 +138,7 @@ export class Trail {
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
 
     const material = new THREE.ShaderMaterial({
-      uniforms: { ...atmosphere.uniforms, ...shared, uLift: { value: TRAIL.lift } },
+      uniforms: { ...atmosphere.uniforms, ...shared },
       vertexShader: TREAD_VERTEX,
       fragmentShader: TREAD_FRAGMENT,
       side: THREE.DoubleSide,
@@ -211,35 +172,35 @@ export class Trail {
     const PLATE_TINT = new THREE.Color().setHex(0xff6a13, THREE.SRGBColorSpace);
 
     const spacing = Math.max(20, TRAIL.markerSpacing);
-    const step = Math.max(1, Math.round(spacing / TRAIL.station));
 
-    const positions = [], bases = [], normals = [], tints = [];
+    const positions = [], normals = [], tints = [];
 
-    const emit = (src, nrm, tint, mx, mz, tx, tz) => {
+    const emit = (src, nrm, tint, base, tx, tz) => {
       for (let v = 0; v < src.length; v += 3) {
         const lx = src[v], ly = src[v + 1], lz = src[v + 2];
         // Rotate so local +z runs along the trail.
-        positions.push(lx * tz + lz * tx, ly, -lx * tx + lz * tz);
+        positions.push(base.x + lx * tz + lz * tx, base.h + TRAIL.lift + ly, base.z - lx * tx + lz * tz);
         normals.push(nrm[v] * tz + nrm[v + 2] * tx, nrm[v + 1],
                      -nrm[v] * tx + nrm[v + 2] * tz);
-        bases.push(mx, mz);
         tints.push(tint.r, tint.g, tint.b);
       }
     };
 
-    for (let i = 0; i < this.path.length; i += step) {
-      const p = this.path[i];
-      const [tx, tz] = this._tangent(i);
-      emit(postPos, postNrm, POST_TINT, p.x, p.z, tx, tz);
-      emit(plate, plateNrm, PLATE_TINT, p.x, p.z, tx, tz);
+    let distance = 0, nextMarker = 0;
+    for (let i = 0; i < this.path.length; i++) {
+      const p = this.path[i], q = this.path[(i + 1) % this.path.length];
+      if (distance >= nextMarker) {
+        const [tx, tz] = this._tangent(i);
+        emit(postPos, postNrm, POST_TINT, p, tx, tz);
+        emit(plate, plateNrm, PLATE_TINT, p, tx, tz);
+        nextMarker += spacing;
+      }
+      distance += Math.hypot(q.x - p.x, q.z - p.z);
     }
-
-    this.markerCount = Math.ceil(this.path.length / step);
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    geometry.setAttribute('aBase', new THREE.Float32BufferAttribute(bases, 2));
     geometry.setAttribute('aTint', new THREE.Float32BufferAttribute(tints, 3));
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
 

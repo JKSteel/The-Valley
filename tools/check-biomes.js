@@ -32,7 +32,7 @@ function biomeField(x, z) {
 
 // Mirrors the weighting in surfaceAt, reported as the dominant surface.
 function classify(field, height, slope) {
-  const dryness = smoothstep(0.495, 0.425, field.moisture);
+  const dryness = 1 - smoothstep(0.425, 0.495, field.moisture);
   const wetness = smoothstep(0.505, 0.575, field.moisture);
   const coarse = smoothstep(0.40, 0.60, field.substrate);
 

@@ -1,106 +1,79 @@
-// Verifies the design invariant in config.js: the ocean and ice wall must be
-// hidden from the valley floor and visible from the ridge.
-//
-// Two mechanisms enforce it and they are checked separately, because they fail
-// under different conditions:
-//   1. OCCLUSION — the mountain ring geometrically blocks the sight line. This
-//      is the load-bearing one, and it is independent of mist.
-//   2. MIST — haze finishes off whatever occlusion leaves. Thinning the mist
-//      weakens this and nothing else.
-//
-// Run after changing MIST, SUN, the radial profile or MOUNTAIN.
-//   node tools/check-reveal.js
+// Check the reveal on the offline terrain mirror. Run with node tools/check-reveal.js.
+import { CAMERA, ICE, MIST, WORLD } from '../src/config.js';
+import { solveRidgeTrail } from '../src/trail-route.js';
+import { createGroundSampler, fbm, vnoise, smoothstep } from './terrain-mirror.js';
 
-import { WORLD, MIST, TRAIL } from '../src/config.js';
-import { terrainHeight } from './terrain-mirror.js';
+const ground = createGroundSampler();
+const H = MIST.halfHeight / Math.LN2;
 
-const H = MIST.halfHeight / Math.LN2;   // half-height -> e-folding distance
-const eyeY = WORLD.valleyFloorY + 1.7;
-const iceTop = WORLD.iceWallHeight;
+// Crest of the shelf at this bearing, following the vertex displacement in ice-wall.js.
+function wallTop(ux, uz) {
+  const crest = fbm(ux * 9, uz * 9);
+  const y = WORLD.iceWallBase + WORLD.iceWallHeight * (1 + ICE.topVariation * (crest - 0.5));
+  const broad = fbm(ux * 9 + y * 0.00026, uz * 9 - y * 0.00016);
+  const flute = 1 - Math.abs(2 * vnoise(ux * 150 + y * 0.0004, uz * 150 - y * 0.00024) - 1);
+  const face = 0.45 * broad + 0.55 * smoothstep(0, 1, flute);
+  const foot = 1 - smoothstep(80, 460, y);
+  const relief = face * (1 - 0.8 * foot) + foot * ICE.foot / Math.max(1, ICE.displace);
+  const radius = WORLD.iceWallRadius + (fbm(ux * 5, uz * 5) - 0.5) * ICE.waviness
+               - (relief - 0.5) * ICE.displace;
+  return { radius, y };
+}
 
-// --- 1. occlusion -----------------------------------------------------------
+function transmittance(eye, target, horizontal) {
+  const dist = Math.hypot(horizontal, target - eye);
+  const change = (target - eye) / H;
+  const baseline = MIST.density * Math.exp(-(eye - WORLD.valleyFloorY) / H);
+  const mean = Math.abs(change) < 1e-6 ? 1 : -Math.expm1(-change) / change;
+  return Math.exp(-baseline * dist * mean);
+}
 
-// Lowest saddle anywhere on the rim: the one place a sight line could sneak out.
-function lowestCrest(samples = 720) {
-  let lowest = Infinity, atAzimuth = 0;
-  for (let a = 0; a < samples; a++) {
-    const th = (a / samples) * Math.PI * 2;
-    const ct = Math.cos(th), st = Math.sin(th);
-    let crest = -Infinity;
-    for (let r = WORLD.ridgeRadius - TRAIL.bandHalfWidth;
-             r <= WORLD.ridgeRadius + TRAIL.bandHalfWidth; r += 50) {
-      const h = terrainHeight(ct * r, st * r);
-      if (h > crest) crest = h;
-    }
-    if (crest < lowest) { lowest = crest; atAzimuth = th * 180 / Math.PI; }
+// Largest terrain protrusion above the line joining the eye to the target.
+function obstruction(ux, uz, start, eye, target) {
+  let highest = -Infinity;
+  const length = target.radius - start;
+  const steps = Math.ceil(length / 25);
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps, r = start + length * t;
+    highest = Math.max(highest, ground(ux * r, uz * r) - (eye + (target.y - eye) * t));
   }
-  return { lowest, atAzimuth };
+  return highest;
 }
 
-// Height of the sight line where it crosses the rim. Worst case is an observer
-// at the far edge of the valley floor looking clear across it, which gives the
-// sight line the longest run-up and so the greatest height at the crossing.
-function sightLineAtRim(targetY) {
-  const toRim = WORLD.valleyRadius + WORLD.ridgeRadius;
-  const toTarget = WORLD.valleyRadius + WORLD.iceWallRadius;
-  return eyeY + (targetY - eyeY) * (toRim / toTarget);
+// The far edge of the floor gives the wall sight line the longest run-up.
+let wallMargin = Infinity, oceanMargin = Infinity;
+for (let i = 0; i < 720; i++) {
+  const angle = 2 * Math.PI * i / 720;
+  const ux = Math.cos(angle), uz = Math.sin(angle);
+  const start = -WORLD.valleyRadius, eye = ground(ux * start, uz * start) + CAMERA.eyeHeight;
+  const wall = wallTop(ux, uz);
+  const sea = { radius: (WORLD.coastRadius + wall.radius) / 2, y: 0 };
+  wallMargin = Math.min(wallMargin, obstruction(ux, uz, start, eye, wall));
+  oceanMargin = Math.min(oceanMargin, obstruction(ux, uz, start, eye, sea));
 }
 
-const { lowest, atAzimuth } = lowestCrest();
-
-const occlusionCases = [
-  ['ice wall top', sightLineAtRim(iceTop)],
-  ['near shore',   sightLineAtRim(0)],
-];
-
-console.log(`OCCLUSION   lowest saddle on the rim ${lowest.toFixed(0)} m ` +
-            `(azimuth ${atAzimuth.toFixed(0)} deg)\n`);
-
-let failed = false;
-for (const [label, lineY] of occlusionCases) {
-  const clearance = lowest - lineY;
-  const ok = clearance > 150;
-  failed ||= !ok;
-  console.log(`  ${ok ? ' ok ' : 'BAD '} sight line to ${label.padEnd(14)} ` +
-              `crosses the rim at ${lineY.toFixed(0).padStart(5)} m  ` +
-              `- blocked by ${clearance.toFixed(0)} m`);
+const { points } = solveRidgeTrail(ground);
+const samples = 128;
+let shoreViews = 0, seaViews = 0, wallViews = 0, both = 0;
+for (let i = 0; i < samples; i++) {
+  const p = points[Math.floor(i * points.length / samples)];
+  const start = Math.hypot(p.x, p.z), ux = p.x / start, uz = p.z / start;
+  const eye = ground(p.x, p.z) + CAMERA.eyeHeight;
+  const wall = wallTop(ux, uz);
+  const sea = { radius: (WORLD.coastRadius + wall.radius) / 2, y: 0 };
+  const visible = target => obstruction(ux, uz, start, eye, target) <= 0 &&
+    transmittance(eye, target.y, target.radius - start) >= 0.12;
+  let shoreRadius = WORLD.coastRadius;
+  while (shoreRadius < sea.radius && ground(ux * shoreRadius, uz * shoreRadius) > 0) shoreRadius += 25;
+  if (visible({ radius: shoreRadius + 25, y: 0 })) shoreViews++;
+  const seesSea = visible(sea), seesWall = visible(wall);
+  if (seesSea) seaViews++;
+  if (seesWall) wallViews++;
+  if (seesSea && seesWall) both++;
 }
 
-// --- 2. mist ----------------------------------------------------------------
-
-function transmittance(camY, targetY, horizontal) {
-  const dist = Math.hypot(horizontal, targetY - camY);
-  const rdY = (targetY - camY) / dist;
-  const baseline = MIST.density * Math.exp(-(camY - WORLD.valleyFloorY) / H);
-
-  const optical = Math.abs(rdY) < 1e-4
-    ? baseline * dist
-    : baseline * H * (1 - Math.exp(-dist * rdY / H)) / rdY;
-
-  return Math.exp(-Math.max(optical, 0));
-}
-
-const crest = WORLD.ridgePeakY;
-const mistCases = [
-  ['ridge crest -> near shore', crest, 0,      WORLD.coastRadius - WORLD.ridgeRadius,   'visible'],
-  ['ridge crest -> ice wall',   crest, iceTop, WORLD.iceWallRadius - WORLD.ridgeRadius, 'visible'],
-  ['ridge crest -> far ocean',  crest, 0,      WORLD.oceanRadius - WORLD.ridgeRadius,   null],
-  ['valley floor -> far crest', eyeY,  crest,  WORLD.ridgeRadius,                       null],
-];
-
-console.log(`\nMIST        density ${MIST.density}  half-height ${MIST.halfHeight} m\n`);
-
-for (const [label, camY, targetY, horizontal, expect] of mistCases) {
-  const t = transmittance(camY, targetY, horizontal);
-  let mark = '    ';
-  if (expect === 'visible') {
-    const ok = t >= 0.12;
-    mark = ok ? ' ok ' : 'BAD ';
-    failed ||= !ok;
-  }
-  console.log(`  ${mark}${label.padEnd(28)} ${(t * 100).toFixed(1).padStart(5)}% visible` +
-              (expect ? `   (want ${expect})` : ''));
-}
-
-console.log(failed ? '\nINVARIANT BROKEN' : '\ninvariant holds');
-process.exit(failed ? 1 : 0);
+console.log(`Minimum blocking terrain above floor sight lines: wall ${wallMargin.toFixed(0)} m, ocean ${oceanMargin.toFixed(0)} m`);
+console.log(`Outward views from ${samples} trail stations: near shore ${shoreViews}, open ocean ${seaViews}, ice wall ${wallViews}, both ${both}`);
+const ok = wallMargin > 150 && oceanMargin > 150 && shoreViews > 0 && both > 0;
+console.log(ok ? 'invariant holds' : 'INVARIANT BROKEN');
+process.exitCode = ok ? 0 : 1;

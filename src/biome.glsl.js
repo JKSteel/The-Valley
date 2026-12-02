@@ -1,6 +1,4 @@
-import { WORLD, MOUNTAIN } from './config.js';
-
-const f = (n) => n.toFixed(1);
+import { WORLD, MOUNTAIN, glslFloat } from './config.js';
 
 // Biomes are not drawn as regions with borders. Two heavily domain-warped
 // noise fields — moisture and substrate — are baked once, and everything else
@@ -27,7 +25,7 @@ vec4 biomeField(vec2 p) {
   float channel = smoothstep(0.945, 0.99, ridge);
 
   // Channels only make sense on the flats.
-  channel *= 1.0 - smoothstep(${f(WORLD.valleyRadius * 0.82)}, ${f(WORLD.valleyRadius)}, length(p));
+  channel *= 1.0 - smoothstep(${glslFloat(WORLD.valleyRadius * 0.82)}, ${glslFloat(WORLD.valleyRadius)}, length(p));
 
   return vec4(moisture, substrate, channel, 1.0);
 }
@@ -56,7 +54,7 @@ void surfaceAt(vec4 field, float height, float slope,
   // sd 0.128), not across a notional 0..1 — see tools/check-biomes.js.
   // Narrow bands: tussock is the middle of this ramp, so a wide transition
   // leaves it covering most of the valley by default.
-  float dryness = smoothstep(0.495, 0.425, moisture);
+  float dryness = 1.0 - smoothstep(0.425, 0.495, moisture);
   float wetness = smoothstep(0.505, 0.575, moisture);
 
   vec3 dry = mix(C_DUNE, C_SALT, smoothstep(0.40, 0.60, substrate));
@@ -75,15 +73,14 @@ void surfaceAt(vec4 field, float height, float slope,
 
   // Above the valley the ground turns to rock and scree. Steep faces shed
   // their loose material, so they show more rock and less scree.
-  float alpine = smoothstep(${f(WORLD.valleyFloorY + 500)}, ${f(WORLD.valleyFloorY + 1300)}, height);
+  float alpine = smoothstep(${glslFloat(WORLD.valleyFloorY + 500)}, ${glslFloat(WORLD.valleyFloorY + 1300)}, height);
   vec3 highGround = mix(C_SCREE, C_ROCK, smoothstep(0.35, 0.75, slope));
   albedo = mix(albedo, highGround, alpine);
   detail = mix(detail, vec3(1.10, 1.5, 0.0), alpine);
 
   // Snow, which will not sit on anything steep. This is the surface that
-  // actually catches the sunset. The line sits above the trail's high point,
-  // so the track stays walkable rather than buried.
-  float snow = smoothstep(${f(MOUNTAIN.snowLine)}, ${f(MOUNTAIN.snowFull)}, height)
+  // actually catches the sunset.
+  float snow = smoothstep(${glslFloat(MOUNTAIN.snowLine)}, ${glslFloat(MOUNTAIN.snowFull)}, height)
              * (1.0 - smoothstep(0.52, 0.86, slope));
   albedo = mix(albedo, C_SNOW, snow);
   detail = mix(detail, vec3(0.70, 0.35, 0.10), snow);

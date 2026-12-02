@@ -46,7 +46,10 @@ export class FirstPersonControls {
 
     window.addEventListener('keydown', (e) => {
       this.keys.add(e.code);
-      if (e.code === 'KeyF') this.flying = !this.flying;
+      if (e.code !== 'KeyF' || e.repeat) return;
+      const { x, z } = this.camera.position;
+      if (this.flying && this.getGroundHeight(x, z) < CAMERA.shoreLimit) return;
+      this.flying = !this.flying;
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
@@ -97,11 +100,8 @@ export class FirstPersonControls {
         this.camera.position.z = fromZ;
       }
 
-      // Smoothed rather than snapped: the query heightmap is coarser than the
-      // rendered one, so a hard clamp reads as a jitter underfoot.
-      const target = this.getGroundHeight(this.camera.position.x, this.camera.position.z)
-                   + CAMERA.eyeHeight;
-      this.camera.position.y += (target - this.camera.position.y) * Math.min(1, dt * 12);
+      const ground = ahead < CAMERA.shoreLimit ? this.getGroundHeight(fromX, fromZ) : ahead;
+      this.camera.position.y = ground + CAMERA.eyeHeight;
     }
   }
 }

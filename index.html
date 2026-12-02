@@ -82,7 +82,7 @@
 
 <div id="veil">
   <h1>The Valley</h1>
-  <div>Click to enter</div>
+  <div id="entry-status" role="status">Loading the valley…</div>
   <small>WASD to walk · F to fly · mouse to look · H for controls</small>
   <pre id="err"></pre>
 </div>
@@ -92,6 +92,7 @@
   // looks exactly like "clicking does nothing".
   window.valleyError = (msg) => {
     const err = document.getElementById('err');
+    document.getElementById('entry-status').textContent = 'Could not enter the valley';
     err.textContent = String(msg);
     err.style.display = 'block';
     document.getElementById('veil').classList.remove('hidden');
@@ -109,4 +110,6 @@
 }
 </script>
 
-<script type="module" src="./src/main.js"></script>
+<script type="module">
+  import('./src/main.js').catch(error => valleyError('Could not start The Valley.\n' + error.message));
+</script>

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ATMOSPHERE_GLSL } from './atmosphere.js';
 import { GROUND_LIGHT_GLSL } from './ground-light.glsl.js';
 import { BIOME_SURFACE_GLSL } from './biome.glsl.js';
-import { RENDER_RES } from './heightfield.js';
+import { CELL, FIELD_SIZE } from './ground-grid.js';
 import { GROUND } from './config.js';
 
 // Geometry clipmap. Nested square rings centred on the camera, each level
@@ -13,14 +13,18 @@ import { GROUND } from './config.js';
 // ring's hole is then exactly the extent of its child, so the levels nest
 // perfectly and none of the usual clipmap trim geometry is needed. It works
 // because level 0 is wider than the snap step, so the camera can never fall
-// out of the finest level.
+// out of the finest level while on land.
 
 const SEGS      = 160;   // cells per side, every level
-const BASE_CELL = 8;     // metres, level 0 — matches the heightmap texel
-const LEVELS    = 6;     // level 5 reaches +-20 km
+const LEVELS    = 7;     // outer ring covers the whole island from either shore
 
 const HALF = SEGS / 2;
-const SNAP = 2 * BASE_CELL * 2 ** (LEVELS - 1);   // 512 m
+const SNAP = 64 * CELL;   // keeps the camera inside the unmorphed fine grid on land
+
+// Keep the island inside the outer ring when the camera flies beyond the coast.
+function snappedCentre(v) {
+  return Math.round(THREE.MathUtils.clamp(v, -FIELD_SIZE / 2, FIELD_SIZE / 2) / SNAP) * SNAP;
+}
 
 function buildLevelGeometry(hollow) {
   const stride = SEGS + 1;
@@ -155,7 +159,6 @@ export class Terrain {
     this.levels = [];
 
     const field = new THREE.Vector2(heightfield.min, heightfield.size);
-    const texel = heightfield.size / RENDER_RES;
 
     // Shared across every level — and with the trail — so the panel retunes
     // the whole world at once.
@@ -181,8 +184,8 @@ export class Terrain {
           uHeight: { value: heightfield.texture },
           uBiome:  { value: biomefield.texture },
           uField:  { value: field },
-          uTexel:  { value: texel },
-          uCell:   { value: BASE_CELL * 2 ** l },
+          uTexel:  { value: CELL },
+          uCell:   { value: CELL * 2 ** l },
           ...this.groundUniforms,
           uCenter,
         },
@@ -201,8 +204,7 @@ export class Terrain {
 
   // One snapped centre for all levels keeps the nesting exact.
   update(camera) {
-    const cx = Math.round(camera.position.x / SNAP) * SNAP;
-    const cz = Math.round(camera.position.z / SNAP) * SNAP;
+    const cx = snappedCentre(camera.position.x), cz = snappedCentre(camera.position.z);
     for (const uCenter of this.levels) uCenter.value.set(cx, cz);
   }
 }

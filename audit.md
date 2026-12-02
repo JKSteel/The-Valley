@@ -2,6 +2,20 @@
 
 Reviewed 2 December 2026 at commit `85022a5`. The walking camera, the final trail grade, and the development server’s file exposure deserve first review. All three project checks pass, including the trail check that reports a maximum grade of 21.8°.
 
+## Fix verification on `fix/project-audit`
+
+The numbered findings below describe the original review at `85022a5`. The follow-up changes share the rendered terrain grid with the walking camera, evaluate both the final tread and its underlying walking surface during route selection, and restrict the server to the loopback interface and browser assets.
+
+| Measurement | Original review | Fixed branch |
+| --- | --- | --- |
+| Camera target below the terrain at trail stations | 4,686 of 12,157 | 0 of 12,853. Eye clearance was 1.696–1.704 m with linear filtering. |
+| Finished tread segments above the 21.80° cap | 898, with a maximum of 53.24° | 0, with a maximum of 21.79°. The underlying ground also passed at every consecutive station, including the closing segment. |
+| Terrain reads during startup | Separate query bake and synchronous 64 MiB read | One noise bake and an asynchronous 32 MiB packed read of the rendered vertices. The CPU retains 32 MiB of height samples, up from 16 MiB. |
+
+- **Repeatable checks.** Run `node --test`, `node tools/check-trail.js`, `node tools/check-reveal.js`, and `node tools/check-biomes.js`. The trail check reads the same float32 ribbon positions uploaded to WebGL. The reveal check found both open ocean and ice visible from 82 of 128 sampled trail stations on the CPU mirror.
+- **Browser verification.** Headless Edge with SwiftShader passed with linear and nearest height filtering. The checks covered walking and teleport height, offshore flight, held shortcuts, slider labels, far-ridge coverage, immediate sun projection, bloom sizing at DPR 2, a simulated 5 FPS, and visible startup errors.
+- **Performance trade-off.** The route search now evaluates more terrain before entry. One loopback software-renderer run reached its first frame in about 2.0 s, compared with 1.8 s on the original commit. Physical GPU frame times and cross-driver performance remain unmeasured.
+
 ## High priority
 
 ### 1. The walking camera can settle underground on the ridge
