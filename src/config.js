@@ -118,17 +118,21 @@ export const MOUNTAIN = {
 
 // The ridge trail. Rather than draping a line over the literal crest — which
 // is unwalkable and looks wrong — the route is solved as a least-cost loop
-// through the mountain band. Penalising slope squared while rewarding height
-// makes it sidle below the peaks and cross at saddles by itself, which is what
-// makes a track read as a track rather than a stripe of paint.
+// through the mountain band. Slope and side slope are both penalised while
+// height is rewarded. A scramble straight up is allowed on purpose: capping the
+// climb harder only forces the route to traverse steep faces sideways, which
+// feels far worse underfoot than a short steep pinch.
 export const TRAIL = {
   bandHalfWidth: 1750,  // search band either side of ridgeRadius
   angularSamples: 1024, // stations around the loop (~64 m apart at the crest)
   radialCells:     144, // ~24 m apart
   maxLateralStep:    6, // cells of sideways movement per station
-  slopeWeight:      80, // cost multiplier on gradient squared
+  slopeWeight:      20, // cost multiplier on gradient squared
+  tiltWeight:       20, // cost multiplier on side slope squared. Soft on purpose:
+                        // a hard limit could leave no route at all.
+  tiltSpan:          9, // metres either side to measure side slope over, one terrain cell
   crestWeight:    0.12, // pull toward the skyline, in cost per metre below it
-  maxGrade:       0.40, // tan of the steepest step allowed — about 22 degrees.
+  maxGrade:       0.80, // tan of the steepest step allowed — about 39 degrees.
                         // A hard cap, not a penalty: a track builder refuses
                         // ground above a grade rather than pricing it in. The
                         // solver relaxes this only if no route exists at all.
@@ -138,6 +142,9 @@ export const TRAIL = {
   lift:           0.12, // above the ground, to beat z-fighting
   station:         6.0, // ribbon vertex spacing, metres
   markerSpacing:   150,
+  sidehillDeg:      45, // side slope that counts as a remaining sidehill to inspect
+  sidehillMerge:    40, // metres of easier ground that do not end a sidehill
+  sidehillMinimum:  30, // metres; anything shorter is not worth stopping at
 };
 
 // The ocean.
@@ -207,7 +214,13 @@ export const CAMERA = {
   flySpeed:  90.0,
   trailSpeed:   1.4, // m/s along the track: an easy walk. A lap is about 15 hours.
   trailMaxPace: 256, // testing multiplier ceiling; 64x is a lap in about 14 minutes
-  trailLookRadius: 30, // metres of track the walking gaze is smoothed over
+  trailMinHead: 0.9, // metres the eye may come down to over a bump in the track
+  trailLookRadius: 40, // metres of track the walking gaze is smoothed over
+  // Speed follows the height actually being gained or lost along the track, not
+  // the steepness of the hillside it crosses. Unchanged around level, then down
+  // to (1 - change) climbing and up to (1 + change) descending, symmetrically.
+  trailPace: { levelDeg: 7.5, steepDeg: 35, change: 0.3 },
+  sidehillApproach: 100, // metres short of a sidehill the debug jump lands
   near:       0.5,
   far:    80000,
   fov:       58,

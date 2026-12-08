@@ -1,4 +1,5 @@
 import { MIST } from './config.js';
+import { paceFactor } from './trail-walk.js';
 
 const CARDINALS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
                    'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
@@ -127,10 +128,19 @@ export function createUI(atmosphere, post, terrain) {
       if (compass.textContent !== heading) compass.textContent = heading;
 
       const p = controls.camera.position;
-      const walk = controls.walk;
-      const mode = !controls.following ? (controls.flying ? 'fly' : 'walk')
-        : `trail ${controls.paused ? 'paused' : controls.pace + '×'}  ·  ` +
-          `${(controls.trailDistance / 1000).toFixed(1)} / ${(walk.length / 1000).toFixed(1)} km`;
+      const walk = controls.walk, pose = controls._pose;
+      let mode = controls.flying ? 'fly' : 'walk';
+      if (controls.following) {
+        mode = `trail ${controls.paused ? 'paused' : controls.pace + '×'}  ·  ` +
+          `${(controls.trailDistance / 1000).toFixed(1)} / ${(walk.length / 1000).toFixed(1)} km  ·  ` +
+          `climb ${pose.climb >= 0 ? '+' : ''}${pose.climb.toFixed(0)}°, side ${pose.side.toFixed(0)}°, ` +
+          `pace ${paceFactor(pose.climb).toFixed(2)}`;
+        if (controls.sidehill >= 0) {
+          const section = walk.sidehills[controls.sidehill];
+          mode += `  ·  sidehill ${controls.sidehill + 1}/${walk.sidehills.length}: ` +
+            `${section.length.toFixed(0)} m, peak ${section.peak.toFixed(0)}°`;
+        }
+      }
       const status =
         `${fps.toFixed(0)} fps  ·  ${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}` +
         `  ·  ${mode}`;

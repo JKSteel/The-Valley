@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CAMERA, SUN } from './config.js';
+import { paceFactor } from './trail-walk.js';
 
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -20,6 +21,7 @@ export class FirstPersonControls {
     this.paused = false;
     this.pace = 1;           // testing multiplier on trailSpeed
     this.trailDistance = 0;
+    this.sidehill = -1;      // the section a debug jump is inspecting, if any
     this._pathYaw = 0;
     this._pose = {};
     this.flying = false;
@@ -85,9 +87,23 @@ export class FirstPersonControls {
       this.pace = Math.min(this.pace * 2, CAMERA.trailMaxPace);
     } else if (code === 'BracketLeft') {
       this.pace = Math.max(this.pace / 2, 1);
+    } else if (code === 'KeyN') {
+      this._jumpToSidehill(1);
+    } else if (code === 'KeyB') {
+      this._jumpToSidehill(-1);
     } else if (code === 'Space' && this.following) {
       this.paused = !this.paused;
     }
+  }
+
+  // Debug: land a short walk before the next remaining sidehill.
+  _jumpToSidehill(direction) {
+    const from = this.following ? this.trailDistance
+      : this.walk.nearestDistance(this.camera.position.x, this.camera.position.z);
+    const index = this.walk.nextSidehill(from, direction);
+    if (index < 0) return;
+    this.joinTrail(this.walk.sidehills[index].start - CAMERA.sidehillApproach);
+    this.sidehill = index;
   }
 
   // Start following from a distance along the walk, looking down the track.
@@ -95,9 +111,10 @@ export class FirstPersonControls {
     this.following = true;
     this.flying = false;
     this.paused = false;
-    this.trailDistance = distance;
+    this.sidehill = -1;
+    this.trailDistance = this.walk.wrap(distance);
 
-    const { tx, tz } = this.walk.poseAt(distance, this._pose);
+    const { tx, tz } = this.walk.poseAt(this.trailDistance, this._pose);
     this._pathYaw = Math.atan2(-tx, -tz);
     this.yaw = this._pathYaw;
     this.pitch = 0;
@@ -106,7 +123,15 @@ export class FirstPersonControls {
 
   _followTrail(dt) {
     if (this.entered && !this.paused) {
-      this.trailDistance = this.walk.wrap(this.trailDistance + CAMERA.trailSpeed * this.pace * dt);
+      const speed = CAMERA.trailSpeed * this.pace * paceFactor(this._pose.climb);
+      this.trailDistance = this.walk.wrap(this.trailDistance + speed * dt);
+    }
+
+    // Stop reporting a sidehill once it has been walked past.
+    if (this.sidehill >= 0) {
+      const { start, length } = this.walk.sidehills[this.sidehill];
+      const past = this.walk.wrap(this.trailDistance - (start - CAMERA.sidehillApproach));
+      if (past > CAMERA.sidehillApproach + length) this.sidehill = -1;
     }
 
     const pose = this.walk.poseAt(this.trailDistance, this._pose);

@@ -11,7 +11,15 @@ export function solveRidgeTrail(sampleHeight, settings = TRAIL, ridgeRadius = WO
     const scale = half / Math.hypot(x, z);
     const dx = x * scale, dz = z * scale;
     const left = sampleHeight(x - dx, z - dz), right = sampleHeight(x + dx, z + dz);
-    return { x, z, dx, dz, left, right, ground: sampleHeight(x, z), h: (left + right) / 2 };
+    // Measured radially, like the cross-section: the route runs mostly around
+    // the ring, so this approximates the slope across the direction of travel.
+    let tilt = 0;
+    if (settings.tiltWeight) {
+      const span = settings.tiltSpan / Math.hypot(x, z);
+      tilt = Math.abs(sampleHeight(x + x * span, z + z * span) -
+                      sampleHeight(x - x * span, z - z * span)) / (2 * settings.tiltSpan);
+    }
+    return { x, z, dx, dz, left, right, tilt, ground: sampleHeight(x, z), h: (left + right) / 2 };
   }
 
   const grid = [], crest = new Float64Array(angles);
@@ -43,7 +51,8 @@ export function solveRidgeTrail(sampleHeight, settings = TRAIL, ridgeRadius = WO
       const point = i === count ? q : section(p.x + dx * i / count, p.z + dz * i / count);
       const grade = (point.h - previous.h) / spacing;
       if (Math.abs(grade) > gradeCap || Math.abs(point.ground - previous.ground) > gradeCap * spacing) return Infinity;
-      cost += spacing * Math.sqrt(1 + grade * grade) * (1 + settings.slopeWeight * grade * grade);
+      cost += spacing * Math.sqrt(1 + grade * grade) *
+        (1 + settings.slopeWeight * grade * grade + settings.tiltWeight * point.tilt * point.tilt);
       if (output) output.push(previous);
       previous = point;
     }
