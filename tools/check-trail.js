@@ -5,16 +5,18 @@
 // roughness and route quality are tightly coupled, and it is easy to make the
 // range look better while quietly making the track a scramble.
 
-import { solveRidgeTrail, treadPositions } from '../src/trail-route.js';
+import { solveRidgeTrail } from '../src/trail-route.js';
 import { TrailWalk, paceFactor } from '../src/trail-walk.js';
+import { altitudeBands } from '../src/biome.glsl.js';
+import { createGroundHeight } from '../src/ground-height.js';
 import { CAMERA, TRAIL } from '../src/config.js';
-import { createGroundSampler } from './terrain-mirror.js';
+import { createGroundSamplers } from './terrain-mirror.js';
 
 const deg = (grade) => Math.atan(grade) * 180 / Math.PI;
 const pct = (n, d) => ((n / d) * 100).toFixed(0) + '%';
 
 const t0 = Date.now();
-const ground = createGroundSampler();
+const { sample: ground, smooth } = createGroundSamplers();
 const { points, stats } = solveRidgeTrail(ground);
 const elapsed = Date.now() - t0;
 
@@ -32,48 +34,43 @@ console.log(`  mean below crest ${stats.meanBelowCrest.toFixed(0)} m`);
 // Thresholds pitched at a DOC alpine route: sustained walking grade, pinches
 // that may be a real scramble, and a line that stays on the skyline rather than
 // escaping to easier ground below.
-const ribbon = treadPositions(points);
-const midpoint = (i, axis) => (ribbon[6 * i + axis] + ribbon[6 * i + 3 + axis]) / 2;
 let maxTread = 0, maxWalk = 0;
 for (let i = 0; i < points.length; i++) {
-  const j = (i + 1) % points.length;
-  const x = midpoint(i, 0), z = midpoint(i, 2);
-  const nextX = midpoint(j, 0), nextZ = midpoint(j, 2);
-  const run = Math.hypot(nextX - x, nextZ - z);
-  maxTread = Math.max(maxTread, Math.abs(midpoint(j, 1) - midpoint(i, 1)) / run);
-  maxWalk = Math.max(maxWalk, Math.abs(ground(nextX, nextZ) - ground(x, z)) / run);
+  const p = points[i], q = points[(i + 1) % points.length];
+  const run = Math.hypot(q.x - p.x, q.z - p.z);
+  maxTread = Math.max(maxTread, Math.abs(q.h - p.h) / run);
+  maxWalk = Math.max(maxWalk, Math.abs(ground(q.x, q.z) - ground(p.x, p.z)) / run);
 }
-console.log(`  finished tread   ${deg(maxTread).toFixed(3)} deg, walking surface ${deg(maxWalk).toFixed(3)} deg`);
+console.log(`  finished route   ${deg(maxTread).toFixed(3)} deg across its width, ${deg(maxWalk).toFixed(3)} deg down its centre`);
 
 // The line the camera actually takes, sampled the way a walker experiences it.
-const walk = new TrailWalk(points, ground, CAMERA.trailLookRadius);
-let minEye = Infinity, maxEye = 0, maxTurn = 0, maxOffset = 0, floatingMetres = 0;
+const rendered = createGroundHeight(smooth, altitudeBands(stats.minY, stats.maxY));
+const walk = new TrailWalk(points, rendered, CAMERA.trailLookRadius);
+let minEye = Infinity, maxEye = 0, maxTurn = 0, maxOffset = 0;
+const riseRates = [];
 let previous = walk.poseAt(0);
 for (let s = 1; s < walk.length; s++) {
   const pose = walk.poseAt(s);
-  const eye = pose.y + CAMERA.eyeHeight - ground(pose.x, pose.z);
+  const eye = pose.y + CAMERA.eyeHeight - rendered(pose.x, pose.z);
   minEye = Math.min(minEye, eye);
   maxEye = Math.max(maxEye, eye);
-  if (eye > CAMERA.eyeHeight + 2) floatingMetres++;
+  riseRates.push(Math.abs(pose.y - previous.y) * CAMERA.trailSpeed);
   const turn = Math.abs(Math.atan2(previous.tx * pose.tz - previous.tz * pose.tx,
                                    previous.tx * pose.tx + previous.tz * pose.tz));
   maxTurn = Math.max(maxTurn, turn * 180 / Math.PI * CAMERA.trailSpeed);
   previous = pose;
 }
-let minEyeOverTread = Infinity;
 for (let i = 0; i < points.length; i++) {
-  const offset = Math.hypot(walk.x[i] - points[i].x, walk.z[i] - points[i].z);
-  maxOffset = Math.max(maxOffset, offset);
-  // Only where the walk is actually over the tread; a rounded corner leaves it.
-  if (offset <= TRAIL.width / 2) {
-    minEyeOverTread = Math.min(minEyeOverTread, walk.y[i] + CAMERA.eyeHeight - (points[i].h + TRAIL.lift));
-  }
+  maxOffset = Math.max(maxOffset, Math.hypot(walk.x[i] - points[i].x, walk.z[i] - points[i].z));
 }
+riseRates.sort((a, b) => a - b);
+const riseAt = (p) => riseRates[Math.floor(riseRates.length * p)].toFixed(2);
 const lapHours = walk.length / CAMERA.trailSpeed / 3600;
 console.log(`  walk lap         ${(walk.length / 1000).toFixed(1)} km, ${lapHours.toFixed(1)} h at ${CAMERA.trailSpeed} m/s, ` +
             `${(lapHours * 60 / 64).toFixed(1)} min at 64x`);
-console.log(`  walk line        ${maxOffset.toFixed(2)} m furthest from the tread centre, ` +
-            `eye ${minEye.toFixed(2)} to ${maxEye.toFixed(2)} m above ground, ${minEyeOverTread.toFixed(2)} m minimum above tread`);
+console.log(`  walk line        ${maxOffset.toFixed(2)} m furthest from the solved route, ` +
+            `eye ${minEye.toFixed(2)} to ${maxEye.toFixed(2)} m above ground`);
+console.log(`  head rises       ${riseAt(0.5)} / ${riseAt(0.99)} / ${riseRates.at(-1).toFixed(2)} m/s at p50 / p99 / max, walking`);
 console.log(`  walk gaze        ${maxTurn.toFixed(2)} deg/s fastest turn at walking pace`);
 
 const sides = Array.from(walk.side).sort((a, b) => a - b);
@@ -97,13 +94,12 @@ const checks = [
   ['median grade < 12 deg', deg(stats.medianGrade) < 12],
   ['95th pct < 34 deg',     deg(stats.p95Grade) < 34],
   ['99th pct < 38 deg',     deg(stats.p99Grade) < 38],
-  ['finished tread within configured cap', maxTread <= TRAIL.maxGrade + 1e-6],
-  ['walking surface within configured cap', maxWalk <= TRAIL.maxGrade + 1e-6],
+  ['route across its width within configured cap', maxTread <= TRAIL.maxGrade + 1e-6],
+  ['route down its centre within configured cap', maxWalk <= TRAIL.maxGrade + 1e-6],
   ['stays near the crest',  stats.meanBelowCrest < 320],
   ['ascent is plausible',   stats.ascent > 1500 && stats.ascent < 30000],
-  ['eye clears the ground and near plane', minEye > CAMERA.near],
-  ['eye rarely floats over dips in the ground', floatingMetres < 0.005 * walk.length && maxEye < CAMERA.eyeHeight + 5],
-  ['eye clears the tread and near plane', minEyeOverTread > CAMERA.near],
+  ['eye clears the ground and near plane', minEye >= CAMERA.trailMinHead - 1e-6],
+  ['eye stays at walking height over the ground', maxEye < CAMERA.eyeHeight + 1],
   ['gaze turns gently at walking pace', maxTurn < 5],
 ];
 

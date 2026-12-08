@@ -54,10 +54,9 @@ async function start() {
 
   const trail = new Trail(atmosphere, heightfield, terrain);
   scene.add(trail.group);
-  terrain.setAltitudeBands(trail.stats.minY, trail.stats.maxY);
 
   const controls = new FirstPersonControls(
-    camera, renderer.domElement, (x, z) => heightfield.sample(x, z), trail.walk);
+    camera, renderer.domElement, trail.ground, trail.walk);
 
   // The walk runs clockwise, so its heading is a quarter turn ahead of its
   // bearing from the centre. Start where that heading is into the sunset.

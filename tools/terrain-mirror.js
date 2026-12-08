@@ -5,7 +5,7 @@
 // route weights needs. The shipped route is always solved against the real
 // baked heightmap.
 
-import { FIELD_RES, CELL, HEIGHT_SCALE, groundSampler } from '../src/ground-grid.js';
+import { FIELD_RES, CELL, HEIGHT_SCALE, groundSampler, splineSampler } from '../src/ground-grid.js';
 import { WORLD, MOUNTAIN } from '../src/config.js';
 
 const fract = (x) => x - Math.floor(x);
@@ -70,15 +70,18 @@ export function terrainHeight(x, z) {
 }
 
 // Lazily bake only the vertices visited by the offline trail and visibility checks.
-export function createGroundSampler() {
+export function createGroundSamplers() {
   const codes = new Uint16Array(FIELD_RES * FIELD_RES);
   const half = FIELD_RES / 2;
-  return groundSampler((x, z) => {
+  const vertexHeight = (x, z) => {
     x = Math.max(-half, Math.min(half - 1, x));
     z = Math.max(-half, Math.min(half - 1, z));
     const i = (z + half) * FIELD_RES + x + half;
     if (!codes[i]) codes[i] = Math.max(0, Math.min(65535,
       Math.round(terrainHeight(x * CELL, z * CELL) * HEIGHT_SCALE) + 32768));
     return (codes[i] - 32768) / HEIGHT_SCALE;
-  });
+  };
+  return { sample: groundSampler(vertexHeight), smooth: splineSampler(vertexHeight) };
 }
+
+export const createGroundSampler = () => createGroundSamplers().sample;

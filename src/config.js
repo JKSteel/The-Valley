@@ -133,8 +133,9 @@ export const TRAIL = {
                         // solver relaxes this only if no route exists at all.
                         // The final ribbon and the smoothing pass use the same stations.
   smoothPasses:     12,
-  width:           2.6, // tread, metres
-  lift:           0.12, // above the ground, to beat z-fighting
+  width:           2.6, // metres across that the route solver measures the ground over
+  treadWidth:      1.6, // metres of worn ground actually painted
+  fieldReach:       24, // metres either side of the line the distance field holds
   station:         6.0, // ribbon vertex spacing, metres
   markerSpacing:   150,
   sidehillDeg:      45, // side slope that counts as a remaining sidehill to inspect
@@ -209,7 +210,10 @@ export const CAMERA = {
   flySpeed:  90.0,
   trailSpeed:   1.4, // m/s along the track: an easy walk. A lap is about 15 hours.
   trailMaxPace: 256, // testing multiplier ceiling; 64x is a lap in about 14 minutes
-  trailMinHead: 0.9, // metres the eye may come down to over a bump in the track
+  trailMinHead: 1.2, // metres the eye may come down to over a sharp crest
+  trailRide:    1.0, // metres either side of the feet that the head's height averages,
+                     // roughly what the legs absorb over one stride
+  trailBob: { stride: 0.75, lift: 0.022, sway: 0.012, rollDeg: 0.25 }, // per step, metres
   trailLookRadius: 40, // metres of track the walking gaze is smoothed over
   // Speed follows the height actually being gained or lost along the track, not
   // the steepness of the hillside it crosses. Unchanged around level, then down

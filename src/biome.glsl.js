@@ -1,4 +1,4 @@
-import { WORLD, glslFloat } from './config.js';
+import { WORLD, TRAIL, glslFloat } from './config.js';
 
 // Biomes are not drawn as regions with borders. Two heavily domain-warped
 // noise fields — moisture and substrate — are baked once, and everything else
@@ -44,6 +44,8 @@ vec4 biomeField(vec2 p) {
 // Reflectances are relative to uGround.x, so the global albedo slider still
 // governs the whole world.
 export const BIOME_SURFACE_GLSL = /* glsl */`
+uniform sampler2D uTrail;
+
 const vec3 C_TUSSOCK = vec3(1.06, 0.95, 0.66);
 const vec3 C_DUNE    = vec3(1.28, 1.14, 0.87);
 const vec3 C_SALT    = vec3(1.46, 1.43, 1.36);
@@ -64,11 +66,9 @@ const vec3 C_SCRUB   = vec3(0.56, 0.59, 0.42);
 // Mountain beech. New Zealand's treeline is unusually abrupt, so its edge is hard.
 const vec3 C_BEECH   = vec3(0.26, 0.33, 0.23);
 
-uniform vec4 uBands;   // route low, alpine start, snow start, full snow
-
 // detail.x = feature size, detail.y = strength, detail.z = wet sheen
 void surfaceAt(vec4 field, vec2 wp, vec2 rel, float height, float slope, float footprint,
-               out vec3 albedo, out vec3 detail) {
+               out vec3 albedo, out vec3 detail, out float snow) {
   float moisture = field.x, substrate = field.y, channel = field.z;
 
   // Thresholds are placed against the measured fbm distribution (mean 0.500,
@@ -127,20 +127,35 @@ void surfaceAt(vec4 field, vec2 wp, vec2 rel, float height, float slope, float f
 
   // Snow, which will not sit on anything steep. This is the surface that
   // actually catches the sunset.
-  float snow = smoothstep(uBands.z, uBands.w, alt) * (1.0 - smoothstep(0.34, 0.70, slope));
+  snow = smoothstep(uBands.z, uBands.w, alt) * (1.0 - smoothstep(0.34, 0.70, slope));
   albedo = mix(albedo, C_SNOW, snow);
-  // Barely any relief: the sun is so low that small bumps throw hard streaks,
-  // which on open snow draw arcs around the viewer.
-  detail = mix(detail, vec3(0.30, 0.10, 0.10), snow);
+  // Round bumps go well before the snow is complete. Even a tenth of their strength
+  // left under snow catches the low sun and draws bright arcs around the viewer.
+  detail = mix(detail, vec3(0.30, 0.0, 0.10), smoothstep(0.0, 0.45, snow));
 
   // Pulling toward each surface's own luminance rather than toward grey keeps
   // the value structure intact while the chroma comes off.
   albedo = mix(vec3(dot(albedo, vec3(0.2126, 0.7152, 0.0722))), albedo, uChroma);
 }
 
-// The whole ground surface at a point. Terrain and tread both call this, which is
-// what lets the tread's edge dissolve into the ground around it. Requires
-// GROUND_DETAIL_GLSL and the uBiome uniform.
+// How worn the ground is by the track, from 0 to 1. A real track has no ruled edge:
+// the width wanders and the edge breaks up into the ground beside it.
+float trackWear(vec2 uv, vec2 rel, float footprint) {
+  float away = abs(texture2D(uTrail, uv).r - 0.5) * ${glslFloat(2 * TRAIL.fieldReach)};
+  float halfWidth = ${glslFloat(TRAIL.treadWidth / 2)};
+  if (away > halfWidth * 3.0) return 0.0;
+
+  float wander = softNoise(rel, 0.31, 23.0, footprint) - 0.5;
+  float broken = softNoise(rel, 1.9, 29.0, footprint) - 0.5;
+  float edge = halfWidth * (1.0 + wander * 1.1 + broken * 0.8);
+  float soft = max(0.25, footprint * 1.5);
+
+  // Too far away to see the width, it thins out rather than drawing a bright line.
+  return (1.0 - smoothstep(edge - soft, edge + soft, away)) * min(1.0, halfWidth / max(footprint, 0.001));
+}
+
+// The whole ground surface at a point. Requires GROUND_DETAIL_GLSL and the uBiome
+// and uTrail uniforms.
 void groundSurface(vec2 rel, float height, float dist, out vec3 albedo, out vec3 n, out vec3 detail) {
   vec2 wp = cameraPosition.xz + rel;
   n = groundNormal(wp, dist);
@@ -150,13 +165,25 @@ void groundSurface(vec2 rel, float height, float dist, out vec3 albedo, out vec3
   float slope = clamp(1.0 - n.y, 0.0, 1.0);
 
   vec2 uv = (wp - uField.x) / uField.y;
-  surfaceAt(texture2D(uBiome, uv), wp, rel, height, slope, footprint, albedo, detail);
+  float snow;
+  surfaceAt(texture2D(uBiome, uv), wp, rel, height, slope, footprint, albedo, detail, snow);
+
+  // The real bumps, which the mesh only draws at its vertices.
+  vec3 bumps = groundBumps(wp, length(rel), height);
+  n = normalize(n - vec3(bumps.y, 0.0, bumps.z));
+
+  float wear = trackWear(uv, rel, footprint);
 
   // The heightmap resolves nothing below ~9 m. Below that the surface is built
   // from noise at whatever grain this biome calls for, down to stone size.
-  n = bumpNormal(n, rel, detail.x, 0.4 * detail.y * grazing, footprint);
+  n = bumpNormal(n, rel, detail.x, 0.4 * detail.y * grazing * (1.0 - 0.7 * wear), footprint);
   albedo *= speckle(rel, detail.x * 4.0, 0.30 * detail.y * grazing, footprint)
-          * speckle(rel, detail.x * 15.0, 0.22 * detail.y * grazing, footprint);
+          * speckle(rel, detail.x * 15.0, 0.30 * detail.y * grazing, footprint)
+          * speckle(rel, detail.x * 47.0, 0.40 * detail.y, footprint);
+
+  // Colour only. With the sun this low, tilting the normal by even a little makes
+  // every ripple a bright line, and the snow looks raked.
+  if (snow > 0.0) albedo *= 1.0 + 0.10 * sastrugi(rel, footprint) * snow;
 
   // Mottling at two scales, so the ground reads as a surface at every range
   // rather than only where the detail normal reaches. 625 m survives to the
@@ -164,5 +191,15 @@ void groundSurface(vec2 rel, float height, float dist, out vec3 albedo, out vec3
   float macro = vnoise(wp * 0.0016);
   float meso  = softNoise(rel, 0.017, 0.0, footprint);
   albedo *= uGround.x * (0.78 + 0.44 * macro) * (1.0 + 0.5 * (meso - 0.5));
+
+  // Worn earth and gravel. Where the ground is bright this is trodden snow rather
+  // than dirt, so less earth shows through.
+  if (wear > 0.0) {
+    float grit = speckle(rel, 1.7, 0.18 * grazing, footprint) * speckle(rel, 7.0, 0.25 * grazing, footprint)
+               * speckle(rel, 24.0, 0.2 * grazing, footprint);
+    vec3 earth = vec3(1.06, 0.97, 0.84) * uGround.x * 1.45 * grit;
+    float brightness = dot(albedo, vec3(0.2126, 0.7152, 0.0722)) / uGround.x;
+    albedo = mix(albedo, earth, wear * (0.9 - 0.65 * smoothstep(1.4, 2.2, brightness)));
+  }
 }
 `;

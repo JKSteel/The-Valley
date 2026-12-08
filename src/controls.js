@@ -23,6 +23,7 @@ export class FirstPersonControls {
     this.trailDistance = 0;
     this.sidehill = -1;      // the section a debug jump is inspecting, if any
     this._pathYaw = 0;
+    this._roll = 0;
     this._pose = {};
     this.flying = false;
     this.yaw = -THREE.MathUtils.degToRad(SUN.azimuth);   // open facing the sunset
@@ -134,14 +135,32 @@ export class FirstPersonControls {
       if (past > CAMERA.sidehillApproach + length) this.sidehill = -1;
     }
 
-    const pose = this.walk.poseAt(this.trailDistance, this._pose);
+    // The ride widens with speed: fast-forwarding should not jackhammer the view.
+    const span = Math.max(CAMERA.trailRide, CAMERA.trailSpeed * this.pace * 0.12);
+    const pose = this.walk.poseAt(this.trailDistance, this._pose, span);
     this.camera.position.set(pose.x, pose.y + CAMERA.eyeHeight, pose.z);
+    this._bobHead(pose);
 
     // Add the bend to yaw rather than replacing it, so wherever the mouse has
     // turned the head stays turned as the track carries the body round.
     const pathYaw = Math.atan2(-pose.tx, -pose.tz);
     this.yaw += wrapAngle(pathYaw - this._pathYaw);
     this._pathYaw = pathYaw;
+  }
+
+  // Footsteps, tied to distance so they stop when the walk does. The head dips and
+  // rises once per step and sways across once per stride, with a little roll. Gone
+  // by the speeds used for scouting, where it would only be a shake.
+  _bobHead(pose) {
+    const { stride, lift, sway, rollDeg } = CAMERA.trailBob;
+    const strength = 1 - THREE.MathUtils.smoothstep(this.pace, 2, 8);
+    const step = Math.PI * this.trailDistance / stride;
+    const across = strength * sway * Math.sin(step);
+
+    this.camera.position.y += strength * lift * Math.cos(2 * step);
+    this.camera.position.x -= across * pose.tz;
+    this.camera.position.z += across * pose.tx;
+    this._roll = strength * THREE.MathUtils.degToRad(rollDeg) * Math.sin(step);
   }
 
   get heading() {
@@ -155,7 +174,7 @@ export class FirstPersonControls {
 
     if (this.following) this._followTrail(dt);
 
-    this._euler.set(this.pitch, this.yaw, 0);
+    this._euler.set(this.pitch, this.yaw, this.following ? this._roll : 0);
     this.camera.quaternion.setFromEuler(this._euler);
 
     if (!this.enabled || this.following) return;

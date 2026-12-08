@@ -3,7 +3,7 @@ import { bakeField } from './bake.js';
 import { NOISE_GLSL } from './noise.glsl.js';
 import { TERRAIN_HEIGHT_GLSL } from './terrain-height.glsl.js';
 import { WORLD } from './config.js';
-import { FIELD_RES, FIELD_SIZE, FIELD_MIN, HEIGHT_SCALE, groundSampler } from './ground-grid.js';
+import { FIELD_RES, FIELD_SIZE, FIELD_MIN, HEIGHT_SCALE, groundSampler, splineSampler } from './ground-grid.js';
 
 const BAKE_GLSL = /* glsl */`
   ${NOISE_GLSL}
@@ -55,12 +55,13 @@ export async function createHeightfield(renderer) {
   }
 
   const index = i => Math.max(0, Math.min(i + FIELD_RES / 2, FIELD_RES - 1));
-  const sample = groundSampler((x, z) => {
+  const vertexHeight = (x, z) => {
     const offset = 2 * (index(z) * FIELD_RES + index(x));
     return (bytes[offset] * 256 + bytes[offset + 1] - 32768) / HEIGHT_SCALE;
-  });
+  };
+  const sample = groundSampler(vertexHeight);
   if (Math.abs(sample(0, 0) - WORLD.valleyFloorY) > 25 || sample(WORLD.coastRadius + 3000, 0) > -100) {
     throw new Error('Terrain height readback failed its valley and offshore checks');
   }
-  return { sample, texture: target.texture, min: FIELD_MIN, size: FIELD_SIZE };
+  return { sample, smooth: splineSampler(vertexHeight), texture: target.texture, min: FIELD_MIN, size: FIELD_SIZE };
 }

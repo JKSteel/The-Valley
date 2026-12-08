@@ -1,5 +1,5 @@
 // Close-range ground shading, shared by the terrain and the trail tread.
-// Requires NOISE_GLSL, and the uHeight, uField and uTexel uniforms.
+// Requires NOISE_GLSL and GROUND_HEIGHT_GLSL.
 //
 // Everything is a pure function of world position, so there is nothing to load
 // or stream and it costs the same at any walking speed. Each layer fades by its
@@ -20,35 +20,10 @@ vec3 coarseNormal(vec2 wp) {
   return normalize(vec3(hL - hR, 2.0 * uTexel, hD - hU));
 }
 
-// Slope of a cubic B-spline through the heightmap. Linear filtering has a crease
-// along every texel edge, and at head height those creases read as flat facets.
 vec3 smoothNormal(vec2 wp) {
-  vec2 g = (wp - uField.x) / uTexel - 0.5;
-  ivec2 base = ivec2(floor(g));
-  vec2 f = g - floor(g), f2 = f * f, f3 = f2 * f;
-
-  vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
-  vec2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
-  vec2 w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
-  vec2 w3 = f3 / 6.0;
-
-  vec2 d0 = -(1.0 - f) * (1.0 - f) / 2.0;
-  vec2 d1 = (3.0 * f2 - 4.0 * f) / 2.0;
-  vec2 d2 = (1.0 + 2.0 * f - 3.0 * f2) / 2.0;
-  vec2 d3 = f2 / 2.0;
-
-  mat4 h;
-  for (int j = 0; j < 4; j++) {
-    for (int i = 0; i < 4; i++) {
-      h[j][i] = texelFetch(uHeight, base + ivec2(i - 1, j - 1), 0).r;
-    }
-  }
-
-  vec4 wx = vec4(w0.x, w1.x, w2.x, w3.x), wz = vec4(w0.y, w1.y, w2.y, w3.y);
-  vec4 dx = vec4(d0.x, d1.x, d2.x, d3.x), dz = vec4(d0.y, d1.y, d2.y, d3.y);
-  float gx = dot(wz, vec4(dot(dx, h[0]), dot(dx, h[1]), dot(dx, h[2]), dot(dx, h[3])));
-  float gz = dot(dz, vec4(dot(wx, h[0]), dot(wx, h[1]), dot(wx, h[2]), dot(wx, h[3])));
-  return normalize(vec3(-gx / uTexel, 1.0, -gz / uTexel));
+  vec2 slope;
+  splineGround(wp, slope);
+  return normalize(vec3(-slope.x, 1.0, -slope.y));
 }
 
 // Far ground cannot show the difference, so it keeps the cheap version.
@@ -112,6 +87,26 @@ vec3 bumpNormal(vec3 n, vec2 rel, float frequency, float strength, float footpri
     turn = OCTAVE_TURN * turn;
   }
   return normalize(n + vec3(-g.x, 0.0, -g.y) * strength);
+}
+
+// Wind-carved ripples, in the fixed direction the wind blows. Round noise on open
+// snow draws arcs around the viewer however faint it is, because foreshortening
+// flattens every blob toward them. These are long already, and point the same way
+// wherever you stand.
+const mat2 WIND = mat2(0.94, -0.094, 0.34, 0.26);   // squeezes 1:3.6 along a bearing
+
+float sastrugi(vec2 rel, float footprint) {
+  float sum = 0.0;
+  float frequency = 0.8, a = 1.0;
+  mat2 turn = WIND;
+  for (int i = 0; i < 5; i++) {
+    float seen = resolved(frequency, footprint);
+    if (seen > 0.0) sum += a * seen * worldNoise(rel, frequency, turn, float(i) * 13.0 + 3.0).x;
+    frequency *= 3.1;
+    a *= 0.6;
+    turn = mat2(0.99, 0.14, -0.14, 0.99) * turn;
+  }
+  return sum;
 }
 
 // Noise about 0.5 with a spread near 0.15, flattening to 0.5 before it aliases.

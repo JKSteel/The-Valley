@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CELL, groundSampler } from '../src/ground-grid.js';
+import { CELL, groundSampler, splineSampler } from '../src/ground-grid.js';
+import { bumpsAt, createGroundHeight } from '../src/ground-height.js';
+import { bakeTrailField } from '../src/trail-field.js';
 import { solveRidgeTrail } from '../src/trail-route.js';
 import { TrailWalk, paceFactor } from '../src/trail-walk.js';
 import { altitudeBands } from '../src/biome.glsl.js';
@@ -97,15 +99,93 @@ test('the walk stands on the ground under its own line', () => {
   assert.equal(new TrailWalk(squareLoop(), () => 15, 12).poseAt(20).y, 15);
 });
 
-test('the walk clears a sharp crest but keeps its height on a steady slope', () => {
-  const crestAt = squareLoop()[20].x;
-  const peak = new TrailWalk(squareLoop(), (x, z) => (Math.abs(x - crestAt) < 1e-6 && Math.abs(z) < 1e-6 ? 14 : 10), 12);
-  assert.ok(peak.y[20] >= 14 - (CAMERA.eyeHeight - CAMERA.trailMinHead) - 1e-9);
-  assert.equal(new TrailWalk(squareLoop(), () => 10, 12).y[60], 10);
+test('the head rides real bumps, averages what the legs absorb, and clears a crest', () => {
+  // A 5 m wave along the first leg is followed nearly in full.
+  const wave = (x) => 0.5 * Math.sin(2 * Math.PI * x / 5);
+  const rolling = new TrailWalk(squareLoop(), wave, 12);
+  const at = (s) => rolling.poseAt(s);
+  assert.ok(Math.abs(at(21.25).y - wave(at(21.25).x)) < 0.2);
 
-  // A steady slope along an edge stays on the slope.
+  // A ripple much shorter than a stride is mostly smoothed away.
+  const fine = (x) => 0.2 * Math.sin(2 * Math.PI * x / 0.5);
+  const smoothed = new TrailWalk(squareLoop(), fine, 12);
+  assert.ok(Math.abs(smoothed.poseAt(20.125).y) < 0.05);
+
+  // A steady slope is not lowered or raised by the averaging.
   const slope = new TrailWalk(squareLoop(), (x) => x * 0.5, 12);
-  assert.ok(Math.abs(slope.y[20] - slope.x[20] * 0.5) < 1e-9);
+  const on = slope.poseAt(20);
+  assert.ok(Math.abs(on.y - on.x * 0.5) < 1e-9);
+
+  // A spike taller than the averaging could cope with still clears the eye.
+  const spike = (x, z) => (Math.abs(x - 20) < 0.1 && Math.abs(z) < 2 ? 9 : 0);
+  const pose = new TrailWalk(squareLoop(), spike, 12).poseAt(20);
+  assert.ok(pose.y + CAMERA.eyeHeight - spike(pose.x, pose.z) >= CAMERA.trailMinHead - 1e-9);
+});
+
+test('a wider ride smooths bumps further without moving the walker', () => {
+  const walk = new TrailWalk(squareLoop(), (x) => Math.sin(x), 12);
+  const narrow = walk.poseAt(21, {}, 1), wide = walk.poseAt(21, {}, 8);
+  assert.equal(narrow.x, wide.x);
+  assert.ok(Math.abs(wide.y) < Math.abs(narrow.y));
+});
+
+test('the spline surface is continuous and flat ground stays flat', () => {
+  const flat = splineSampler(() => 7);
+  assert.ok(Math.abs(flat(123.4, -56.7) - 7) < 1e-9);
+
+  const hash = (x, z) => ((x * 73856093) ^ (z * 19349663)) % 11;
+  const bumpy = splineSampler(hash);
+  for (let x = -40; x < 40; x += CELL) {
+    const step = Math.abs(bumpy(x + 1e-4, 3.3) - bumpy(x - 1e-4, 3.3));
+    assert.ok(step < 0.01, String(step));
+  }
+});
+
+const BANDS = altitudeBands(2000, 2900);
+
+test('bumps vanish at the shore, soften in snow, and repeat exactly', () => {
+  assert.equal(bumpsAt(30, 40, 0, BANDS), 0);
+  assert.equal(bumpsAt(30, 40, 2200, BANDS), bumpsAt(30, 40, 2200, BANDS));
+
+  const spread = (base) => {
+    let sum = 0;
+    for (let i = 0; i < 400; i++) sum += Math.abs(bumpsAt(i * 3.3, i * 1.7, base, BANDS));
+    return sum / 400;
+  };
+  assert.ok(spread(2900) < spread(2500));
+  assert.ok(spread(2500) > 0.3);
+
+  const ground = createGroundHeight(() => 2500, BANDS);
+  assert.equal(ground(10, 20), 2500 + bumpsAt(10, 20, 2500, BANDS));
+});
+
+test('the trail field is signed, and filtering recovers the line between texels', () => {
+  // A circle of radius 100, on a grid with a 10 m texel like the real field's 9 m.
+  const n = 256, res = 64, size = 640, min = -size / 2, reach = 24;
+  const xs = Array.from({ length: n }, (_, i) => 100 * Math.cos(2 * Math.PI * i / n));
+  const zs = Array.from({ length: n }, (_, i) => 100 * Math.sin(2 * Math.PI * i / n));
+  const field = bakeTrailField(xs, zs, { res, min, size, reach });
+  const signed = (i, j) => (field[j * res + i] / 255 - 0.5) * 2 * reach;
+
+  const toIndex = (v) => (v - min) / (size / res) - 0.5;
+  const at = (x, z) => {
+    const gx = toIndex(x), gz = toIndex(z);
+    const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j;
+    return (signed(i, j) * (1 - fx) + signed(i + 1, j) * fx) * (1 - fz) +
+           (signed(i, j + 1) * (1 - fx) + signed(i + 1, j + 1) * fx) * fz;
+  };
+
+  // Negative inside, positive outside, saturated well away from the line.
+  assert.equal(signed(Math.round(toIndex(0)), Math.round(toIndex(0))), -reach);
+  assert.equal(signed(0, 0), reach);
+
+  for (let a = 0; a < 40; a++) {
+    const angle = 2 * Math.PI * a / 40;
+    for (const radius of [97, 100, 103]) {
+      const value = at(radius * Math.cos(angle), radius * Math.sin(angle));
+      assert.ok(Math.abs(value - (radius - 100)) < 0.6, `${radius}: ${value}`);
+    }
+  }
 });
 
 test('pace holds near level, then slows and quickens symmetrically', () => {

@@ -12,7 +12,7 @@ import { CAMERA, TRAIL } from './config.js';
 const CORNER_RADIUS = 1;   // stations
 const CORNER_PASSES = 2;
 const LOOK_PASSES = 3;     // three box passes are close enough to a gaussian
-const SEGMENT_SAMPLES = [0.25, 0.5, 0.75];   // ground checks between stations
+const RIDE_SAMPLES = 4;    // either side of the feet
 
 function smoothLoop(values, radius, passes) {
   const n = values.length;
@@ -27,36 +27,6 @@ function smoothLoop(values, radius, passes) {
     [a, b] = [b, a];
   }
   return a;
-}
-
-// Near the crest the ground jumps by several metres between stations 6 m apart.
-// Following that would bounce the head, and clearing every bump leaves it floating
-// over the dips, so the line may cut through a bump by up to `allowance`. Beyond
-// that, measure the shortfall along each segment, widen it to the filter's reach,
-// and smooth it. A steady slope survives a box filter unchanged, so nothing is
-// raised except where the line really fell short.
-function smoothAbove(surface, heightBetween, radius, passes, allowance) {
-  const n = surface.length;
-  const smooth = smoothLoop(surface, radius, passes);
-  const reach = radius * passes;
-  const lift = new Float64Array(n);
-  const raise = (i, amount) => {
-    for (let j = -reach; j <= reach; j++) {
-      const k = (i + j + n) % n;
-      lift[k] = Math.max(lift[k], amount);
-    }
-  };
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    let shortfall = surface[i] - smooth[i];
-    for (const f of SEGMENT_SAMPLES) {
-      shortfall = Math.max(shortfall, heightBetween(i, j, f) - (smooth[i] + (smooth[j] - smooth[i]) * f));
-    }
-    shortfall -= allowance;
-    if (shortfall > 0) { raise(i, shortfall); raise(j, shortfall); }
-  }
-  const raised = smoothLoop(lift, radius, passes);
-  return smooth.map((v, i) => v + raised[i]);
 }
 
 const smoothstep = (a, b, x) => {
@@ -77,15 +47,12 @@ export class TrailWalk {
     this.x = smoothLoop(points.map(p => p.x), CORNER_RADIUS, CORNER_PASSES);
     this.z = smoothLoop(points.map(p => p.z), CORNER_RADIUS, CORNER_PASSES);
 
-    // The ground under the walk line, not the tread's height: rounding a corner on
-    // a steep slope moves the line several metres off the tread, where the ground
-    // can be well below it. The tread itself stays within a few centimetres of
-    // the ground almost everywhere; check-trail measures the exceptions.
-    this.y = smoothAbove(
-      points.map((_, i) => sampleGround(this.x[i], this.z[i])),
-      (i, j, f) => sampleGround(this.x[i] + (this.x[j] - this.x[i]) * f,
-                                this.z[i] + (this.z[j] - this.z[i]) * f),
-      CORNER_RADIUS, CORNER_PASSES, CAMERA.eyeHeight - CAMERA.trailMinHead);
+    this.sampleGround = sampleGround;
+
+    // A smoothed height for measuring the walk. The head's height is worked out
+    // from the ground itself, in rideHeight.
+    this.y = smoothLoop(points.map((_, i) => sampleGround(this.x[i], this.z[i])),
+                        CORNER_RADIUS, CORNER_PASSES);
 
     // 3D, so walking pace holds along the slope rather than across the map.
     this.at = new Float64Array(n + 1);
@@ -173,9 +140,8 @@ export class TrailWalk {
     return ((distance % this.length) + this.length) % this.length;
   }
 
-  // y is the walking surface, without eye height. (tx, tz) is the unit heading,
-  // climb is signed degrees along the walk, side is unsigned degrees across it.
-  poseAt(distance, out = {}) {
+  // Where the walk line is at a distance along it.
+  _locate(distance, out) {
     const s = this.wrap(distance);
 
     let lo = 0, hi = this.count;   // last station at or before s
@@ -185,12 +151,37 @@ export class TrailWalk {
     }
 
     const j = (lo + 1) % this.count;
-    const f = (s - this.at[lo]) / (this.at[lo + 1] - this.at[lo]);
+    out.lo = lo;
+    out.hi = j;
+    out.f = (s - this.at[lo]) / (this.at[lo + 1] - this.at[lo]);
+    out.x = this.x[lo] + (this.x[j] - this.x[lo]) * out.f;
+    out.z = this.z[lo] + (this.z[j] - this.z[lo]) * out.f;
+    return out;
+  }
+
+  // The height the body is carried at: the real ground, averaged along a stride so
+  // legs take up what is smaller than that. Never so low the eye reaches a crest.
+  rideHeight(distance, span = CAMERA.trailRide, at = {}) {
+    let sum = 0, weights = 0;
+    for (let k = -RIDE_SAMPLES; k <= RIDE_SAMPLES; k++) {
+      const { x, z } = this._locate(distance + span * k / RIDE_SAMPLES, at);
+      const weight = RIDE_SAMPLES + 1 - Math.abs(k);
+      sum += weight * this.sampleGround(x, z);
+      weights += weight;
+    }
+    const { x, z } = this._locate(distance, at);
+    return Math.max(sum / weights, this.sampleGround(x, z) - (CAMERA.eyeHeight - CAMERA.trailMinHead));
+  }
+
+  // y is the walking surface, without eye height. (tx, tz) is the unit heading,
+  // climb is signed degrees along the walk, side is unsigned degrees across it.
+  // span widens the ride, which keeps a fast-forwarded walk from juddering.
+  poseAt(distance, out = {}, span = CAMERA.trailRide) {
+    out.y = this.rideHeight(distance, span, out);
+    this._locate(distance, out);
+    const { lo, hi: j, f } = out;
     const mix = (v) => v[lo] + (v[j] - v[lo]) * f;
 
-    out.x = mix(this.x);
-    out.y = mix(this.y);
-    out.z = mix(this.z);
     const tx = mix(this.tx), tz = mix(this.tz);
     const len = Math.hypot(tx, tz) || 1;
     out.tx = tx / len;

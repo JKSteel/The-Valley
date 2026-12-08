@@ -164,17 +164,3 @@ function routeStats(points) {
            medianGrade: percentile(0.5), p95Grade: percentile(0.95), p99Grade: percentile(0.99) };
 }
 
-// Used by both the WebGL mesh and the offline grade check.
-export function treadPositions(points) {
-  const positions = new Float32Array(points.length * 6);
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i], o = i * 6;
-    positions[o] = p.x - p.dx;
-    positions[o + 1] = p.left + TRAIL.lift;
-    positions[o + 2] = p.z - p.dz;
-    positions[o + 3] = p.x + p.dx;
-    positions[o + 4] = p.right + TRAIL.lift;
-    positions[o + 5] = p.z + p.dz;
-  }
-  return positions;
-}
