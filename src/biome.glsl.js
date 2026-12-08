@@ -174,12 +174,9 @@ void groundSurface(vec2 rel, float height, float dist, out vec3 albedo, out vec3
 
   float wear = trackWear(uv, rel, footprint);
 
-  // The heightmap resolves nothing below ~9 m. Below that the surface is built
-  // from noise at whatever grain this biome calls for, down to stone size.
-  n = bumpNormal(n, rel, detail.x, 0.4 * detail.y * grazing * (1.0 - 0.7 * wear), footprint);
   albedo *= speckle(rel, detail.x * 4.0, 0.30 * detail.y * grazing, footprint)
           * speckle(rel, detail.x * 15.0, 0.30 * detail.y * grazing, footprint)
-          * speckle(rel, detail.x * 47.0, 0.40 * detail.y, footprint);
+          * speckle(rel, detail.x * 47.0, 0.40 * detail.y * grazing, footprint);
 
   // Colour only. With the sun this low, tilting the normal by even a little makes
   // every ripple a bright line, and the snow looks raked.

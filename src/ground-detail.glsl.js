@@ -51,7 +51,7 @@ float pixelFootprint(float facing, float dist) {
 // angles it draws arcs around the viewer. Textures dodge this with anisotropic
 // filtering; procedural noise cannot, so it fades out instead.
 float grazingFade(float facing) {
-  return 0.15 + 0.85 * smoothstep(0.10, 0.42, facing);
+  return 0.05 + 0.95 * smoothstep(0.12, 0.45, facing);
 }
 
 // 1 while noise of this frequency spans several pixels, 0 before it can alias.
@@ -69,24 +69,6 @@ vec3 worldNoise(vec2 rel, float frequency, mat2 turn, float seed) {
   vec2 cell = floor(camera);
   vec2 local = turn * rel * frequency + (camera - cell);
   return gradientNoise(cell + floor(local), fract(local));
-}
-
-// Tilts a normal by several octaves of noise, starting at the given frequency.
-vec3 bumpNormal(vec3 n, vec2 rel, float frequency, float strength, float footprint) {
-  vec2 g = vec2(0.0);
-  mat2 turn = mat2(1.0);
-  float a = 1.0;
-  for (int i = 0; i < 4; i++) {
-    float seen = resolved(frequency, footprint);
-    if (seen > 0.0) {
-      vec3 d = worldNoise(rel, frequency, turn, float(i) * 17.0);
-      g += a * seen * (d.yz * turn);   // transposed, back into world axes
-    }
-    frequency *= 2.7;
-    a *= 0.62;
-    turn = OCTAVE_TURN * turn;
-  }
-  return normalize(n + vec3(-g.x, 0.0, -g.y) * strength);
 }
 
 // Wind-carved ripples, in the fixed direction the wind blows. Round noise on open
