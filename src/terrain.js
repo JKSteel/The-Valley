@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { ATMOSPHERE_GLSL } from './atmosphere.js';
 import { GROUND_LIGHT_GLSL } from './ground-light.glsl.js';
-import { BIOME_SURFACE_GLSL } from './biome.glsl.js';
+import { BIOME_SURFACE_GLSL, altitudeBands } from './biome.glsl.js';
+import { GROUND_DETAIL_GLSL } from './ground-detail.glsl.js';
 import { CELL, FIELD_SIZE } from './ground-grid.js';
 import { GROUND } from './config.js';
 
@@ -64,6 +65,7 @@ const VERTEX = /* glsl */`
   uniform float uCell;
 
   varying vec3 vWorldPos;
+  varying vec2 vRel;
 
   void main() {
     vec2 local = position.xz;
@@ -84,6 +86,7 @@ const VERTEX = /* glsl */`
     // works in both stages. texture2DLod is NOT shimmed and will not compile.
     float h = texture2D(uHeight, uv).r;
     vWorldPos = vec3(wp.x, h, wp.y);
+    vRel = wp - cameraPosition.xz;
 
     gl_Position = projectionMatrix * viewMatrix * vec4(vWorldPos, 1.0);
   }
@@ -93,52 +96,24 @@ const FRAGMENT = /* glsl */`
   ${ATMOSPHERE_GLSL}
 
   ${GROUND_LIGHT_GLSL}
-  ${BIOME_SURFACE_GLSL}
 
   uniform sampler2D uHeight;
   uniform sampler2D uBiome;
   uniform vec2  uField;
   uniform float uTexel;      // world metres per heightmap texel
 
+  ${GROUND_DETAIL_GLSL}
+  ${BIOME_SURFACE_GLSL}
+
   varying vec3 vWorldPos;
+  varying vec2 vRel;
 
   void main() {
     // Normals from the heightmap rather than the mesh, so shading detail is
     // independent of which clipmap level you happen to be standing on.
-    vec2 uv = (vWorldPos.xz - uField.x) / uField.y;
-    float du = uTexel / uField.y;
-
-    float hL = texture2D(uHeight, uv - vec2(du, 0.0)).r;
-    float hR = texture2D(uHeight, uv + vec2(du, 0.0)).r;
-    float hD = texture2D(uHeight, uv - vec2(0.0, du)).r;
-    float hU = texture2D(uHeight, uv + vec2(0.0, du)).r;
-    vec3 n = normalize(vec3(hL - hR, 2.0 * uTexel, hD - hU));
-
     float dist = length(vWorldPos - cameraPosition);
-    float slope = clamp(1.0 - n.y, 0.0, 1.0);
-
-    vec3 albedo, detail;
-    surfaceAt(texture2D(uBiome, uv), vWorldPos.y, slope, albedo, detail);
-
-    // The heightmap resolves nothing below ~9 m, so flat ground arrives as a
-    // single normal. Break it up close to the camera at whatever grain this
-    // biome calls for, and fade it out well before it can alias.
-    float near = 1.0 - smoothstep(80.0, 600.0, dist);
-    if (near * detail.y > 0.002) {
-      vec2 dp = vWorldPos.xz * detail.x;
-      float dx = vnoise(dp + vec2(0.5, 0.0)) - vnoise(dp - vec2(0.5, 0.0));
-      float dz = vnoise(dp + vec2(0.0, 0.5)) - vnoise(dp - vec2(0.0, 0.5));
-      n = normalize(n + vec3(-dx, 0.0, -dz) * 1.4 * detail.y * near);
-    }
-
-    // Mottling at two scales, so the ground reads as a surface at every range
-    // rather than only where the detail normal reaches. 625 m survives to the
-    // horizon; 59 m is still several pixels wide at 2 km, so neither aliases.
-    float macro = vnoise(vWorldPos.xz * 0.0016);
-    float meso  = vnoise(vWorldPos.xz * 0.017);
-    float mesoFade = 1.0 - smoothstep(300.0, 2200.0, dist);
-
-    albedo *= uGround.x * (0.78 + 0.44 * macro) * (1.0 + 0.34 * (meso - 0.5) * mesoFade);
+    vec3 albedo, n, detail;
+    groundSurface(vRel, vWorldPos.y, dist, albedo, n, detail);
 
     vec3 lit = surfaceLight(albedo, n);
 
@@ -157,6 +132,7 @@ export class Terrain {
   constructor(atmosphere, heightfield, biomefield) {
     this.group = new THREE.Group();
     this.levels = [];
+    this.biomeTexture = biomefield.texture;
 
     const field = new THREE.Vector2(heightfield.min, heightfield.size);
 
@@ -168,6 +144,7 @@ export class Terrain {
           GROUND.albedo, GROUND.skyFill, GROUND.sunGain, GROUND.skyWarmth),
       },
       uChroma: { value: GROUND.chroma },
+      uBands: { value: new THREE.Vector4() },   // set once the route is solved
     };
 
     const solid = buildLevelGeometry(false);
@@ -200,6 +177,11 @@ export class Terrain {
       this.group.add(mesh);
       this.levels.push(uCenter);
     }
+  }
+
+  setAltitudeBands(minY, maxY) {
+    const { low, alpine, snow, snowFull } = altitudeBands(minY, maxY);
+    this.groundUniforms.uBands.value.set(low, alpine, snow, snowFull);
   }
 
   // One snapped centre for all levels keeps the nesting exact.

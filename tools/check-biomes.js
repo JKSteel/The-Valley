@@ -6,8 +6,14 @@
 // entirely one biome with slivers of everything else. Percentiles are not
 // guessable; measure them.
 
-import { WORLD, MOUNTAIN, TRAIL } from '../src/config.js';
-import { fbm, terrainHeight } from './terrain-mirror.js';
+import { WORLD, TRAIL } from '../src/config.js';
+import { altitudeBands } from '../src/biome.glsl.js';
+import { solveRidgeTrail } from '../src/trail-route.js';
+import { fbm, vnoise, terrainHeight, createGroundSampler } from './terrain-mirror.js';
+
+const ground = createGroundSampler();
+const { points: route, stats: routeStats } = solveRidgeTrail(ground);
+const bands = altitudeBands(routeStats.minY, routeStats.maxY);
 
 const smoothstep = (e0, e1, x) => {
   const t = Math.min(Math.max((x - e0) / (e1 - e0), 0), 1);
@@ -31,14 +37,16 @@ function biomeField(x, z) {
 }
 
 // Mirrors the weighting in surfaceAt, reported as the dominant surface.
-function classify(field, height, slope) {
+function classify(field, height, slope, x, z) {
   const dryness = 1 - smoothstep(0.425, 0.495, field.moisture);
   const wetness = smoothstep(0.505, 0.575, field.moisture);
   const coarse = smoothstep(0.40, 0.60, field.substrate);
 
-  const alpine = smoothstep(WORLD.valleyFloorY + 500, WORLD.valleyFloorY + 1300, height);
-  const snow = smoothstep(MOUNTAIN.snowLine, MOUNTAIN.snowFull, height)
-             * (1 - smoothstep(0.52, 0.86, slope));
+  const mountain = smoothstep(WORLD.valleyFloorY + 500, WORLD.valleyFloorY + 1300, height);
+  const alt = height + (vnoise(x * 0.0023, z * 0.0023) - 0.5) * 140 + (vnoise(x * 0.021, z * 0.021) - 0.5) * 50;
+  const snow = smoothstep(bands.snow, bands.snowFull, alt) * (1 - smoothstep(0.34, 0.70, slope));
+  const alpineBand = smoothstep(bands.alpine - 70, bands.alpine + 70, alt);
+  const bluff = smoothstep(0.26, 0.44, slope);
 
   // Exact weights of the sequential mixes in surfaceAt:
   //   mix(mix(mix(TUSSOCK, dry, dryness), wet, wetness), BRAID, channel)
@@ -49,11 +57,15 @@ function classify(field, height, slope) {
     swamp:   wetness * (1 - coarse),
     forest:  wetness * coarse,
   };
-  for (const k of Object.keys(w)) w[k] = Math.max(w[k], 0) * (1 - field.channel) * (1 - alpine);
-  w.braid = field.channel * (1 - alpine);
-  w.rock  = alpine * (1 - snow) * smoothstep(0.35, 0.75, slope);
-  w.scree = alpine * (1 - snow) * (1 - smoothstep(0.35, 0.75, slope));
-  w.snow  = alpine * snow;
+  for (const k of Object.keys(w)) w[k] = Math.max(w[k], 0) * (1 - field.channel) * (1 - mountain);
+  w.braid = field.channel * (1 - mountain);
+
+  // Surfaces below are grouped by band; check-biomes is after balance, not texture.
+  const open = mountain * (1 - snow) * (1 - bluff);
+  w.treeline = open * (1 - alpineBand);
+  w.alpine   = open * alpineBand;
+  w.bluff    = mountain * (1 - snow) * bluff;
+  w.snow     = mountain * snow;
 
   return Object.entries(w).sort((a, b) => b[1] - a[1])[0][0];
 }
@@ -72,7 +84,7 @@ function survey(rMax, label) {
       const gz = (terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (2 * e);
       // slope as used in the shader: 1 - n.y
       const slope = 1 - 1 / Math.sqrt(1 + gx * gx + gz * gz);
-      const b = classify(biomeField(x, z), h, slope);
+      const b = classify(biomeField(x, z), h, slope, x, z);
       counts[b] = (counts[b] || 0) + 1;
       n++;
     }
@@ -93,6 +105,18 @@ const share = (counts, key) => {
   return (counts[key] || 0) / total;
 };
 
+// What the walker actually passes through, and how the bands divide the lap.
+const walked = { treeline: 0, alpine: 0, snow: 0 };
+for (const p of route) {
+  const alt = p.h + (vnoise(p.x * 0.0023, p.z * 0.0023) - 0.5) * 140 + (vnoise(p.x * 0.021, p.z * 0.021) - 0.5) * 50;
+  walked[alt >= bands.snow ? 'snow' : alt >= bands.alpine ? 'alpine' : 'treeline']++;
+}
+console.log(`\nROUTE ${routeStats.minY.toFixed(0)} to ${routeStats.maxY.toFixed(0)} m; ` +
+            `bands start ${bands.alpine.toFixed(0)} (alpine), ${bands.snow.toFixed(0)} (snow, full by ${bands.snowFull.toFixed(0)})`);
+for (const [band, count] of Object.entries(walked)) {
+  console.log(`  ${band.padEnd(9)} ${(count / route.length * 100).toFixed(1)}% of the lap`);
+}
+
 console.log();
 let failed = false;
 const checks = [
@@ -104,6 +128,7 @@ const checks = [
   ['swamp present',  share(floor, 'swamp') > 0.04],
   ['braid present',  share(floor, 'braid') > 0.01],
   ['snow on the tops', share(band, 'snow') > 0.005],
+  ['the walk passes through every band', Object.values(walked).every(n => n > 0.1 * route.length)],
 ];
 for (const [label, ok] of checks) {
   console.log(`  ${ok ? ' ok ' : 'BAD '} ${label}`);

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { ATMOSPHERE_GLSL } from './atmosphere.js';
 import { GROUND_LIGHT_GLSL } from './ground-light.glsl.js';
+import { GROUND_DETAIL_GLSL } from './ground-detail.glsl.js';
+import { BIOME_SURFACE_GLSL } from './biome.glsl.js';
 import { CELL } from './ground-grid.js';
 import { solveRidgeTrail, treadPositions } from './trail-route.js';
 import { TrailWalk } from './trail-walk.js';
@@ -10,11 +12,13 @@ const TREAD_VERTEX = /* glsl */`
   attribute float aAcross;    // -1 .. 1 across the tread
 
   varying vec3  vWorldPos;
+  varying vec2  vRel;
   varying float vAcross;
 
   void main() {
     vAcross = aAcross;
     vWorldPos = position;
+    vRel = position.xz - cameraPosition.xz;
     gl_Position = projectionMatrix * viewMatrix * vec4(vWorldPos, 1.0);
   }
 `;
@@ -24,28 +28,36 @@ const TREAD_FRAGMENT = /* glsl */`
   ${GROUND_LIGHT_GLSL}
   uniform sampler2D uHeight;
   uniform vec2 uField;
+  uniform sampler2D uBiome;
   uniform float uTexel;
 
+  ${GROUND_DETAIL_GLSL}
+  ${BIOME_SURFACE_GLSL}
+
   varying vec3  vWorldPos;
+  varying vec2  vRel;
   varying float vAcross;
 
   void main() {
-    // Same normal source as the terrain, so the tread lies in the hillside
-    // rather than looking pasted onto it.
-    vec2 uv = (vWorldPos.xz - uField.x) / uField.y;
-    float du = uTexel / uField.y;
-    float hL = texture2D(uHeight, uv - vec2(du, 0.0)).r;
-    float hR = texture2D(uHeight, uv + vec2(du, 0.0)).r;
-    float hD = texture2D(uHeight, uv - vec2(0.0, du)).r;
-    float hU = texture2D(uHeight, uv + vec2(0.0, du)).r;
-    vec3 n = normalize(vec3(hL - hR, 2.0 * uTexel, hD - hU));
+    // Start from the same surface the terrain draws here, so the ribbon's edge
+    // cannot be told from the ground beside it.
+    float dist = length(vWorldPos - cameraPosition);
+    vec3 surface, n, detail;
+    groundSurface(vRel, vWorldPos.y, dist, surface, n, detail);
 
-    // Worn earth and gravel: lighter and warmer than the surrounding ground,
-    // scuffed along its length, darker at the edges where it beds in.
-    float wear = 0.82 + 0.36 * vnoise(vWorldPos.xz * 1.7);
-    float edge = 1.0 - 0.45 * smoothstep(0.45, 1.0, abs(vAcross));
+    // Worn earth and gravel down the middle. Where the surface is bright the path
+    // is trodden snow rather than dirt, so less earth shows through.
+    float facing = viewFacing(vWorldPos, n);
+    float footprint = pixelFootprint(facing, dist);
+    float grazing = grazingFade(facing);
+    float wear = speckle(vRel, 1.7, 0.18 * grazing, footprint) * speckle(vRel, 7.0, 0.25 * grazing, footprint)
+               * speckle(vRel, 24.0, 0.2 * grazing, footprint);
+    vec3 earth = vec3(1.06, 0.97, 0.84) * uGround.x * 1.45 * wear;
 
-    vec3 albedo = vec3(1.06, 0.97, 0.84) * uGround.x * 1.45 * wear * edge;
+    float brightness = dot(surface, vec3(0.2126, 0.7152, 0.0722)) / uGround.x;
+    float worn = (1.0 - smoothstep(0.30, 0.95, abs(vAcross)))
+               * (0.9 - 0.65 * smoothstep(1.4, 2.2, brightness));
+    vec3 albedo = mix(surface, earth, worn);
 
     gl_FragColor = vec4(shadeGround(albedo, n, vWorldPos), 1.0);
   }
@@ -93,6 +105,7 @@ export class Trail {
   constructor(atmosphere, heightfield, terrain) {
     const { points, stats } = solveRidgeTrail(heightfield.sample);
     this.path = points;
+    this.stats = stats;
     this.walk = new TrailWalk(points, heightfield.sample, CAMERA.trailLookRadius);
     if (stats.gradeCap > TRAIL.maxGrade) console.warn('Ridge trail required a relaxed grade cap', stats.gradeCap);
 
@@ -100,6 +113,7 @@ export class Trail {
       uHeight: { value: heightfield.texture },
       uField:  { value: new THREE.Vector2(heightfield.min, heightfield.size) },
       uTexel:  { value: CELL },
+      uBiome:  { value: terrain.biomeTexture },
       ...terrain.groundUniforms,
     };
 

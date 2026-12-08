@@ -109,11 +109,6 @@ export const MOUNTAIN = {
   lacunarity:    2.07,
   octaves:       8,
   baseFrequency: 0.00055,
-
-  // Snow on the high summits catches the sunset. Check its coverage with
-  // tools/check-biomes.js after changing the mountain profile.
-  snowLine: 2640,
-  snowFull: 2900,
 };
 
 // The ridge trail. Rather than draping a line over the literal crest — which

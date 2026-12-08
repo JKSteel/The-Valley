@@ -54,6 +54,7 @@ async function start() {
 
   const trail = new Trail(atmosphere, heightfield, terrain);
   scene.add(trail.group);
+  terrain.setAltitudeBands(trail.stats.minY, trail.stats.maxY);
 
   const controls = new FirstPersonControls(
     camera, renderer.domElement, (x, z) => heightfield.sample(x, z), trail.walk);

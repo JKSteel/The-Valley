@@ -48,7 +48,9 @@ const direct = mul(P('sunLight'), Math.sin(SUN.elevation * Math.PI / 180) * GROU
 const SURFACES = {
   tussock: [1.06, 0.95, 0.66], dune:  [1.28, 1.14, 0.87], salt:  [1.46, 1.43, 1.36],
   swamp:   [0.44, 0.50, 0.40], forest:[0.31, 0.37, 0.26], braid: [1.31, 1.27, 1.15],
-  rock:    [0.78, 0.77, 0.75], scree: [1.02, 0.99, 0.94], snow:  [2.60, 2.68, 2.82],
+  rock:    [0.60, 0.60, 0.62], scree: [0.90, 0.89, 0.88], snow:  [2.60, 2.68, 2.82],
+  herb:    [0.74, 0.80, 0.62], cushion: [1.25, 1.28, 1.12], snowgrass: [1.04, 0.90, 0.62],
+  scrub:   [0.56, 0.59, 0.42], beech: [0.26, 0.33, 0.23],
 };
 
 console.log(`sun elevation ${SUN.elevation} deg   sky warmth ${GROUND.skyWarmth}   ` +

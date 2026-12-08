@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { CELL, groundSampler } from '../src/ground-grid.js';
 import { solveRidgeTrail } from '../src/trail-route.js';
 import { TrailWalk, paceFactor } from '../src/trail-walk.js';
+import { altitudeBands } from '../src/biome.glsl.js';
 import { CAMERA, TRAIL } from '../src/config.js';
 
 // Route fixtures below were built around a tight cap and no side-slope cost.
@@ -162,6 +163,14 @@ test('sidehills are found, measured, and stepped through', () => {
   const flat = new TrailWalk(squareLoop(), () => 0, 3);
   assert.equal(flat.sidehills.length, 0);
   assert.equal(flat.nextSidehill(0, 1), -1);
+});
+
+test('altitude bands split the route range and reach full snow below its top', () => {
+  const b = altitudeBands(2000, 2900);
+  assert.equal(b.low, 2000);
+  assert.equal(b.alpine, 2300);
+  assert.equal(b.snow, 2600);
+  assert.ok(b.snowFull > b.snow && b.snowFull < 2900);
 });
 
 test('joining finds the closest part of the walk', () => {
