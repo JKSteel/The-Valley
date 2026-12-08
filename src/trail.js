@@ -3,7 +3,8 @@ import { ATMOSPHERE_GLSL } from './atmosphere.js';
 import { GROUND_LIGHT_GLSL } from './ground-light.glsl.js';
 import { CELL } from './ground-grid.js';
 import { solveRidgeTrail, treadPositions } from './trail-route.js';
-import { TRAIL } from './config.js';
+import { TrailWalk } from './trail-walk.js';
+import { CAMERA, TRAIL } from './config.js';
 
 const TREAD_VERTEX = /* glsl */`
   attribute float aAcross;    // -1 .. 1 across the tread
@@ -92,6 +93,7 @@ export class Trail {
   constructor(atmosphere, heightfield, terrain) {
     const { points, stats } = solveRidgeTrail(heightfield.sample);
     this.path = points;
+    this.walk = new TrailWalk(points, heightfield.sample, CAMERA.trailLookRadius);
     if (stats.gradeCap > TRAIL.maxGrade) console.warn('Ridge trail required a relaxed grade cap', stats.gradeCap);
 
     const shared = {
@@ -215,14 +217,5 @@ export class Trail {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.frustumCulled = false;
     return mesh;
-  }
-
-  nearest(x, z) {
-    let best = this.path[0], bestD = Infinity;
-    for (const p of this.path) {
-      const d = (p.x - x) ** 2 + (p.z - z) ** 2;
-      if (d < bestD) { bestD = d; best = p; }
-    }
-    return best;
   }
 }

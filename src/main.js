@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CAMERA } from './config.js';
+import { CAMERA, SUN, WORLD } from './config.js';
 import { Atmosphere } from './atmosphere.js';
 import { createSky } from './sky.js';
 import { createHeightfield } from './heightfield.js';
@@ -55,17 +55,14 @@ async function start() {
   const trail = new Trail(atmosphere, heightfield, terrain);
   scene.add(trail.group);
 
-  camera.position.set(0, heightfield.sample(0, 0) + CAMERA.eyeHeight, 0);
-
   const controls = new FirstPersonControls(
-    camera, renderer.domElement, (x, z) => heightfield.sample(x, z));
+    camera, renderer.domElement, (x, z) => heightfield.sample(x, z), trail.walk);
 
-  // Jump to the nearest station from anywhere on the valley floor.
-  addEventListener('keydown', (e) => {
-    if (e.code !== 'KeyT' || e.repeat) return;
-    const p = trail.nearest(camera.position.x, camera.position.z);
-    camera.position.set(p.x, heightfield.sample(p.x, p.z) + CAMERA.eyeHeight, p.z);
-  });
+  // The walk runs clockwise, so its heading is a quarter turn ahead of its
+  // bearing from the centre. Start where that heading is into the sunset.
+  const bearing = THREE.MathUtils.degToRad(SUN.azimuth - 90);
+  controls.joinTrail(trail.walk.nearestDistance(
+    WORLD.ridgeRadius * Math.sin(bearing), -WORLD.ridgeRadius * Math.cos(bearing)));
 
   const post = new Post(renderer, scene, camera);
   const ui = createUI(atmosphere, post, terrain);

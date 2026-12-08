@@ -127,9 +127,13 @@ export function createUI(atmosphere, post, terrain) {
       if (compass.textContent !== heading) compass.textContent = heading;
 
       const p = controls.camera.position;
+      const walk = controls.walk;
+      const mode = !controls.following ? (controls.flying ? 'fly' : 'walk')
+        : `trail ${controls.paused ? 'paused' : controls.pace + '×'}  ·  ` +
+          `${(controls.trailDistance / 1000).toFixed(1)} / ${(walk.length / 1000).toFixed(1)} km`;
       const status =
         `${fps.toFixed(0)} fps  ·  ${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}` +
-        `  ·  ${controls.flying ? 'fly' : 'walk'}`;
+        `  ·  ${mode}`;
       if (stats.textContent !== status) stats.textContent = status;
     },
   };

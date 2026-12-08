@@ -6,7 +6,8 @@
 // range look better while quietly making the track a scramble.
 
 import { solveRidgeTrail, treadPositions } from '../src/trail-route.js';
-import { TRAIL } from '../src/config.js';
+import { TrailWalk } from '../src/trail-walk.js';
+import { CAMERA, TRAIL } from '../src/config.js';
 import { createGroundSampler } from './terrain-mirror.js';
 
 const deg = (grade) => Math.atan(grade) * 180 / Math.PI;
@@ -44,6 +45,28 @@ for (let i = 0; i < points.length; i++) {
 }
 console.log(`  finished tread   ${deg(maxTread).toFixed(3)} deg, walking surface ${deg(maxWalk).toFixed(3)} deg`);
 
+// The line the camera actually takes, sampled the way a walker experiences it.
+const walk = new TrailWalk(points, ground, CAMERA.trailLookRadius);
+let minEye = Infinity, maxTurn = 0, maxOffset = 0;
+let previous = walk.poseAt(0);
+for (let s = 1; s < walk.length; s++) {
+  const pose = walk.poseAt(s);
+  minEye = Math.min(minEye, pose.y + CAMERA.eyeHeight - ground(pose.x, pose.z));
+  const turn = Math.abs(Math.atan2(previous.tx * pose.tz - previous.tz * pose.tx,
+                                   previous.tx * pose.tx + previous.tz * pose.tz));
+  maxTurn = Math.max(maxTurn, turn * 180 / Math.PI * CAMERA.trailSpeed);
+  previous = pose;
+}
+for (let i = 0; i < points.length; i++) {
+  maxOffset = Math.max(maxOffset, Math.hypot(walk.x[i] - points[i].x, walk.z[i] - points[i].z));
+}
+const lapHours = walk.length / CAMERA.trailSpeed / 3600;
+console.log(`  walk lap         ${(walk.length / 1000).toFixed(1)} km, ${lapHours.toFixed(1)} h at ${CAMERA.trailSpeed} m/s, ` +
+            `${(lapHours * 60 / 64).toFixed(1)} min at 64x`);
+console.log(`  walk line        ${maxOffset.toFixed(2)} m furthest from the tread centre, ` +
+            `eye at least ${minEye.toFixed(2)} m above ground`);
+console.log(`  walk gaze        ${maxTurn.toFixed(2)} deg/s fastest turn at walking pace`);
+
 const checks = [
   ['closes the loop',       Math.hypot(points[0].x - points.at(-1).x,
                                        points[0].z - points.at(-1).z) <= TRAIL.station + 1e-6],
@@ -54,6 +77,8 @@ const checks = [
   ['walking surface within configured cap', maxWalk <= TRAIL.maxGrade + 1e-6],
   ['stays near the crest',  stats.meanBelowCrest < 320],
   ['ascent is plausible',   stats.ascent > 1500 && stats.ascent < 30000],
+  ['eye clears the ground and near plane', minEye > CAMERA.near],
+  ['gaze turns gently at walking pace', maxTurn < 5],
 ];
 
 console.log();

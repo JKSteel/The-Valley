@@ -1,15 +1,27 @@
 import * as THREE from 'three';
 import { CAMERA, SUN } from './config.js';
 
-// Pointer-lock first person. Walk mode clamps to the ground; fly mode (F) is
-// for scouting composition while the world is being built.
+const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+// Pointer-lock first person. Following the trail is the piece itself: the walk
+// sets position and carries the view round the bends, and the mouse only turns
+// the head. Free walking clamps to the ground; fly mode (F) is for scouting
+// composition while the world is being built.
 export class FirstPersonControls {
-  constructor(camera, domElement, getGroundHeight) {
+  constructor(camera, domElement, getGroundHeight, walk) {
     this.camera = camera;
     this.dom = domElement;
     this.getGroundHeight = getGroundHeight;
+    this.walk = walk;
 
     this.enabled = false;
+    this.entered = false;    // the walk waits at the title screen
+    this.following = false;
+    this.paused = false;
+    this.pace = 1;           // testing multiplier on trailSpeed
+    this.trailDistance = 0;
+    this._pathYaw = 0;
+    this._pose = {};
     this.flying = false;
     this.yaw = -THREE.MathUtils.degToRad(SUN.azimuth);   // open facing the sunset
     this.pitch = 0;
@@ -34,6 +46,7 @@ export class FirstPersonControls {
 
     document.addEventListener('pointerlockchange', () => {
       this.enabled = document.pointerLockElement === this.dom;
+      this.entered ||= this.enabled;
       document.dispatchEvent(new CustomEvent('valley:lock', { detail: this.enabled }));
     });
 
@@ -46,13 +59,64 @@ export class FirstPersonControls {
 
     window.addEventListener('keydown', (e) => {
       this.keys.add(e.code);
-      if (e.code !== 'KeyF' || e.repeat) return;
-      const { x, z } = this.camera.position;
-      if (this.flying && this.getGroundHeight(x, z) < CAMERA.shoreLimit) return;
-      this.flying = !this.flying;
+      if (!e.repeat) this._onKeyPress(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
+  }
+
+  _onKeyPress(code) {
+    if (code === 'KeyF') {
+      const { x, z } = this.camera.position;
+      if (this.following) {
+        this.following = false;
+        this.flying = true;
+      } else if (!this.flying || this.getGroundHeight(x, z) >= CAMERA.shoreLimit) {
+        this.flying = !this.flying;
+      }
+    } else if (code === 'KeyT') {
+      if (this.following) {
+        this.following = false;
+      } else {
+        const { x, z } = this.camera.position;
+        this.joinTrail(this.walk.nearestDistance(x, z));
+      }
+    } else if (code === 'BracketRight') {
+      this.pace = Math.min(this.pace * 2, CAMERA.trailMaxPace);
+    } else if (code === 'BracketLeft') {
+      this.pace = Math.max(this.pace / 2, 1);
+    } else if (code === 'Space' && this.following) {
+      this.paused = !this.paused;
+    }
+  }
+
+  // Start following from a distance along the walk, looking down the track.
+  joinTrail(distance) {
+    this.following = true;
+    this.flying = false;
+    this.paused = false;
+    this.trailDistance = distance;
+
+    const { tx, tz } = this.walk.poseAt(distance, this._pose);
+    this._pathYaw = Math.atan2(-tx, -tz);
+    this.yaw = this._pathYaw;
+    this.pitch = 0;
+    this._followTrail(0);
+  }
+
+  _followTrail(dt) {
+    if (this.entered && !this.paused) {
+      this.trailDistance = this.walk.wrap(this.trailDistance + CAMERA.trailSpeed * this.pace * dt);
+    }
+
+    const pose = this.walk.poseAt(this.trailDistance, this._pose);
+    this.camera.position.set(pose.x, pose.y + CAMERA.eyeHeight, pose.z);
+
+    // Add the bend to yaw rather than replacing it, so wherever the mouse has
+    // turned the head stays turned as the track carries the body round.
+    const pathYaw = Math.atan2(-pose.tx, -pose.tz);
+    this.yaw += wrapAngle(pathYaw - this._pathYaw);
+    this._pathYaw = pathYaw;
   }
 
   get heading() {
@@ -64,10 +128,12 @@ export class FirstPersonControls {
   update(dt) {
     const k = this.keys;
 
+    if (this.following) this._followTrail(dt);
+
     this._euler.set(this.pitch, this.yaw, 0);
     this.camera.quaternion.setFromEuler(this._euler);
 
-    if (!this.enabled) return;
+    if (!this.enabled || this.following) return;
 
     const running = k.has('ShiftLeft') || k.has('ShiftRight');
     const speed = this.flying ? CAMERA.flySpeed * (running ? 4 : 1)

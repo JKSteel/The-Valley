@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CELL, groundSampler } from '../src/ground-grid.js';
 import { solveRidgeTrail } from '../src/trail-route.js';
+import { TrailWalk } from '../src/trail-walk.js';
 import { TRAIL } from '../src/config.js';
 
 test('ground queries follow both triangles of a cell at negative coordinates', () => {
@@ -45,4 +46,64 @@ test('a climb between solver stations diverts the finished ribbon', () => {
     assert.ok(distance <= 0.250001);
     assert.ok(Math.abs(q.h - p.h) <= TRAIL.maxGrade * distance);
   }
+});
+
+// A flat square loop: 40 stations a side, 2 m apart, with four right-angle corners.
+function squareLoop() {
+  const side = 40, spacing = 2, points = [];
+  const edges = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  let x = 0, z = 0;
+  for (const [ex, ez] of edges) {
+    for (let i = 0; i < side; i++) {
+      points.push({ x, z, h: 10 });
+      x += ex * spacing;
+      z += ez * spacing;
+    }
+  }
+  return points;
+}
+
+test('the walk covers ground at a constant rate and closes on itself', () => {
+  const walk = new TrailWalk(squareLoop(), () => 0, 12);
+  const a = walk.poseAt(5), b = walk.poseAt(6);
+  assert.ok(Math.abs(Math.hypot(b.x - a.x, b.z - a.z) - 1) < 1e-9);
+
+  const start = walk.poseAt(0), lap = walk.poseAt(walk.length);
+  assert.ok(Math.hypot(lap.x - start.x, lap.z - start.z) < 1e-9);
+  const before = walk.poseAt(-0.5), after = walk.poseAt(0.5);
+  assert.ok(Math.hypot(after.x - before.x, after.z - before.z) < 1.01);
+});
+
+test('the gaze eases round a corner the position turns sharply', () => {
+  const walk = new TrailWalk(squareLoop(), () => 0, 12);
+  let steepest = 0, previous = walk.poseAt(0);
+  for (let s = 0.25; s < walk.length; s += 0.25) {
+    const pose = walk.poseAt(s);
+    const turn = Math.abs(Math.atan2(
+      previous.tx * pose.tz - previous.tz * pose.tx,
+      previous.tx * pose.tx + previous.tz * pose.tz));
+    steepest = Math.max(steepest, turn / 0.25);
+    previous = pose;
+  }
+  // 90 degrees spread over tens of metres, not taken at one station.
+  assert.ok(steepest * 180 / Math.PI < 8, String(steepest * 180 / Math.PI));
+});
+
+test('the walk stands on whichever is higher, tread or ground', () => {
+  assert.equal(new TrailWalk(squareLoop(), () => 0, 12).poseAt(20).y, 10);
+  assert.equal(new TrailWalk(squareLoop(), () => 15, 12).poseAt(20).y, 15);
+});
+
+test('the walk clears a sharp crest but keeps its height on a steady slope', () => {
+  const crest = squareLoop().map((p, i) => ({ ...p, h: i === 20 ? 14 : 10 }));
+  const peak = new TrailWalk(crest, () => 0, 12);
+  assert.ok(peak.y[20] >= 14 - 1e-9);
+  assert.equal(new TrailWalk(squareLoop(), () => 0, 12).y[60], 10);
+});
+
+test('joining finds the closest part of the walk', () => {
+  const walk = new TrailWalk(squareLoop(), () => 0, 12);
+  const s = walk.nearestDistance(40, -5);
+  const pose = walk.poseAt(s);
+  assert.ok(Math.hypot(pose.x - 40, pose.z) < 2);
 });

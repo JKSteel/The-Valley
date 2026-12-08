@@ -205,6 +205,9 @@ export const CAMERA = {
   walkSpeed:  3.4,
   runSpeed:  11.0,
   flySpeed:  90.0,
+  trailSpeed:   1.4, // m/s along the track: an easy walk. A lap is about 15 hours.
+  trailMaxPace: 256, // testing multiplier ceiling; 64x is a lap in about 14 minutes
+  trailLookRadius: 30, // metres of track the walking gaze is smoothed over
   near:       0.5,
   far:    80000,
   fov:       58,
