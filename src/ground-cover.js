@@ -102,8 +102,12 @@ const INSTANCE_GLSL = (kind, mesh) => /* glsl */`
 
     look = texelFetch(uLook, slot, 0);
     float dist = length(place.xyz - cameraPosition);
-    float swap = fract(look.w * 37.0) * ${glslFloat(SWAP_SCATTER)};
-    if (dist < ${glslFloat(mesh.from)} - swap || dist >= ${glslFloat(mesh.to)} - swap) return false;
+
+    // Handing over a cell early also covers the side of the square that lies a cell
+    // nearer when the camera is at the far side of its own cell.
+    float swap = ${glslFloat(kind.spacing)} + fract(look.w * 37.0) * ${glslFloat(SWAP_SCATTER)};
+    if (dist < ${glslFloat(mesh.from)} - swap) return false;
+    ${mesh.to < kind.reach ? `if (dist >= ${glslFloat(mesh.to)} - swap) return false;` : ''}
 
     scale = place.w * (1.0 - smoothstep(${glslFloat(kind.reach * 0.72)}, ${glslFloat(kind.reach * 0.95)}, dist));
     ${kind.from ? `scale *= smoothstep(${glslFloat(kind.from)}, ${glslFloat(kind.from * 1.4)}, dist);` : ''}
