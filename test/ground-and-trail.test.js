@@ -253,6 +253,31 @@ test('altitude bands split the route range and reach full snow below its top', (
   assert.ok(b.snowFull > b.snow && b.snowFull < 2900);
 });
 
+test('markers stand off the line, on both sides, and avoid a hairpin strand', () => {
+  const walk = new TrailWalk(squareLoop(), () => 0, 12);
+  const posts = walk.markers(20, 1.8);
+  assert.equal(posts.length, 16);
+  assert.ok(posts.some(post => post.side > 0) && posts.some(post => post.side < 0));
+  for (const post of posts) {
+    let nearest = Infinity;
+    for (let i = 0; i < walk.count; i++) nearest = Math.min(nearest, Math.hypot(walk.x[i] - post.x, walk.z[i] - post.z));
+    assert.ok(nearest > 1.27, String(nearest));
+  }
+
+  // Two strands 2 m apart: a post can only stand on the outer side of each.
+  const n = 80;
+  const hairpin = [
+    ...Array.from({ length: n }, (_, i) => ({ x: i * 2, z: 0, h: 0 })),
+    ...Array.from({ length: n }, (_, i) => ({ x: (n - 1 - i) * 2, z: 2, h: 0 })),
+  ];
+  const narrow = new TrailWalk(hairpin, () => 0, 2);
+  for (const post of narrow.markers(30, 1.8)) {
+    for (let i = 0; i < narrow.count; i++) {
+      assert.ok(Math.hypot(narrow.x[i] - post.x, narrow.z[i] - post.z) >= 1.8 * Math.SQRT1_2 - 1e-9);
+    }
+  }
+});
+
 test('joining finds the closest part of the walk', () => {
   const walk = new TrailWalk(squareLoop(), () => 0, 12);
   const s = walk.nearestDistance(40, -5);

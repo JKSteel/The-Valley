@@ -67,8 +67,10 @@ const vec3 C_SCRUB   = vec3(0.56, 0.59, 0.42);
 const vec3 C_BEECH   = vec3(0.26, 0.33, 0.23);
 
 // detail.x = feature size, detail.y = strength, detail.z = wet sheen
+// cover = how much of the ground is tussock, stones and alpine plants, for what
+// stands on it. Snow buries all three.
 void surfaceAt(vec4 field, vec2 wp, vec2 rel, float height, float slope, float footprint,
-               out vec3 albedo, out vec3 detail, out float snow) {
+               out vec3 albedo, out vec3 detail, out float snow, out vec4 cover) {
   float moisture = field.x, substrate = field.y, channel = field.z;
 
   // Thresholds are placed against the measured fbm distribution (mean 0.500,
@@ -133,6 +135,11 @@ void surfaceAt(vec4 field, vec2 wp, vec2 rel, float height, float slope, float f
   // left under snow catches the low sun and draws bright arcs around the viewer.
   detail = mix(detail, vec3(0.30, 0.0, 0.10), smoothstep(0.0, 0.45, snow));
 
+  float bare = 1.0 - smoothstep(0.26, 0.44, slope);
+  cover = vec4((1.0 - alpineBand) * (1.0 - beech) * bare,
+               alpineBand * (1.0 - plants) * (1.0 - smoothstep(0.42, 0.62, slope)),
+               alpineBand * plants * bare, 0.0) * mountain * (1.0 - snow);
+
   // Pulling toward each surface's own luminance rather than toward grey keeps
   // the value structure intact while the chroma comes off.
   albedo = mix(vec3(dot(albedo, vec3(0.2126, 0.7152, 0.0722))), albedo, uChroma);
@@ -166,7 +173,8 @@ void groundSurface(vec2 rel, float height, float dist, out vec3 albedo, out vec3
 
   vec2 uv = (wp - uField.x) / uField.y;
   float snow;
-  surfaceAt(texture2D(uBiome, uv), wp, rel, height, slope, footprint, albedo, detail, snow);
+  vec4 cover;
+  surfaceAt(texture2D(uBiome, uv), wp, rel, height, slope, footprint, albedo, detail, snow, cover);
 
   // The real bumps, which the mesh only draws at its vertices.
   vec3 bumps = groundBumps(wp, length(rel), height);

@@ -138,6 +138,7 @@ export const TRAIL = {
   fieldReach:       24, // metres either side of the line the distance field holds
   station:         6.0, // ribbon vertex spacing, metres
   markerSpacing:   150,
+  markerOffset:    1.8, // metres to either side of the walked line
   sidehillDeg:      45, // side slope that counts as a remaining sidehill to inspect
   sidehillMerge:    40, // metres of easier ground that do not end a sidehill
   sidehillMinimum:  30, // metres; anything shorter is not worth stopping at
@@ -223,6 +224,15 @@ export const CAMERA = {
   near:       0.5,
   far:    80000,
   fov:       58,
+};
+
+// What stands on the ground near the walker. Spacing is one object at most per grid
+// cell of that size, and reach is how far away they have all shrunk to nothing.
+// clearance keeps the walked line free; onTrack is the size kept inside it.
+export const COVER = {
+  stones:  { spacing: 1.6,  reach: 32, seed: 11, clearance: 1.0, onTrack: 0.0 },
+  pebbles: { spacing: 0.45, reach: 10, seed: 23, clearance: 0.0, onTrack: 1.0 },
+  tufts:   { spacing: 1.1,  reach: 30, seed: 37, clearance: 1.0, onTrack: 0.0, blades: 34 },
 };
 
 export const POST = {

@@ -65,12 +65,25 @@ for (let i = 0; i < points.length; i++) {
 }
 riseRates.sort((a, b) => a - b);
 const riseAt = (p) => riseRates[Math.floor(riseRates.length * p)].toFixed(2);
+// Every marker should stand beside the track, wherever the track bends.
+const posts = walk.markers(TRAIL.markerSpacing, TRAIL.markerOffset);
+let nearestPost = Infinity;
+for (const post of posts) {
+  for (let i = 0; i < walk.count; i++) {
+    const j = (i + 1) % walk.count;
+    const ex = walk.x[j] - walk.x[i], ez = walk.z[j] - walk.z[i];
+    const t = Math.max(0, Math.min(1, ((post.x - walk.x[i]) * ex + (post.z - walk.z[i]) * ez) / (ex * ex + ez * ez || 1)));
+    nearestPost = Math.min(nearestPost, Math.hypot(post.x - walk.x[i] - t * ex, post.z - walk.z[i] - t * ez));
+  }
+}
+const postsLeft = posts.filter(post => post.side < 0).length;
 const lapHours = walk.length / CAMERA.trailSpeed / 3600;
 console.log(`  walk lap         ${(walk.length / 1000).toFixed(1)} km, ${lapHours.toFixed(1)} h at ${CAMERA.trailSpeed} m/s, ` +
             `${(lapHours * 60 / 64).toFixed(1)} min at 64x`);
 console.log(`  walk line        ${maxOffset.toFixed(2)} m furthest from the solved route, ` +
             `eye ${minEye.toFixed(2)} to ${maxEye.toFixed(2)} m above ground`);
 console.log(`  head rises       ${riseAt(0.5)} / ${riseAt(0.99)} / ${riseRates.at(-1).toFixed(2)} m/s at p50 / p99 / max, walking`);
+console.log(`  markers          ${posts.length}: ${postsLeft} left, ${posts.length - postsLeft} right, nearest ${nearestPost.toFixed(2)} m from the line`);
 console.log(`  walk gaze        ${maxTurn.toFixed(2)} deg/s fastest turn at walking pace`);
 
 const sides = Array.from(walk.side).sort((a, b) => a - b);
@@ -101,6 +114,8 @@ const checks = [
   ['eye clears the ground and near plane', minEye >= CAMERA.trailMinHead - 1e-6],
   ['eye stays at walking height over the ground', maxEye < CAMERA.eyeHeight + 1],
   ['gaze turns gently at walking pace', maxTurn < 5],
+  ['markers stand clear of the walked line', nearestPost > 1],
+  ['markers are spread on both sides', postsLeft > 0.3 * posts.length && postsLeft < 0.7 * posts.length],
 ];
 
 console.log();

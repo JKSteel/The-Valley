@@ -191,6 +191,37 @@ export class TrailWalk {
     return out;
   }
 
+  // Marker posts to one side of the line or the other. The side is a fixed
+  // scatter, not chance on each load, and flips if a hairpin would put the post
+  // on the track's other strand.
+  markers(spacing, offset) {
+    const posts = [];
+    const place = (i, side) => ({
+      x: this.x[i] - this.tz[i] * offset * side,
+      z: this.z[i] + this.tx[i] * offset * side,
+      tx: this.tx[i], tz: this.tz[i], side,
+    });
+    const clear = (post) => {
+      for (let i = 0; i < this.count; i++) {
+        const dx = this.x[i] - post.x, dz = this.z[i] - post.z;
+        if (dx * dx + dz * dz < offset * offset * 0.5) return false;
+      }
+      return true;
+    };
+
+    let next = 0;
+    for (let i = 0; i < this.count; i++) {
+      if (this.at[i] < next) continue;
+      next += spacing;
+      const side = Math.imul(posts.length + 1, 2654435761) >>> 31 ? 1 : -1;
+      const post = place(i, side);
+      if (clear(post)) { posts.push(post); continue; }
+      const other = place(i, -side);
+      if (clear(other)) posts.push(other);
+    }
+    return posts;
+  }
+
   // Distance along the walk of the station closest to a map position.
   nearestDistance(x, z) {
     let best = 0, bestD = Infinity;

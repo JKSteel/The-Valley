@@ -74,14 +74,6 @@ export class Trail {
     return texture;
   }
 
-  _tangent(i) {
-    const n = this.path.length;
-    const a = this.path[(i - 1 + n) % n], b = this.path[(i + 1) % n];
-    const tx = b.x - a.x, tz = b.z - a.z;
-    const len = Math.hypot(tx, tz) || 1;
-    return [tx / len, tz / len];
-  }
-
   _buildMarkers(atmosphere, shared) {
     // A DOC-style orange triangle on a weathered post, plate square to the
     // direction of travel so it faces you as you walk up to it.
@@ -113,16 +105,10 @@ export class Trail {
       }
     };
 
-    let distance = 0, nextMarker = 0;
-    for (let i = 0; i < this.path.length; i++) {
-      const p = this.path[i], q = this.path[(i + 1) % this.path.length];
-      if (distance >= nextMarker) {
-        const [tx, tz] = this._tangent(i);
-        emit(postPos, postNrm, POST_TINT, p, tx, tz);
-        emit(plate, plateNrm, PLATE_TINT, p, tx, tz);
-        nextMarker += spacing;
-      }
-      distance += Math.hypot(q.x - p.x, q.z - p.z);
+    for (const { x, z, tx, tz } of this.walk.markers(spacing, TRAIL.markerOffset)) {
+      const base = { x, z };
+      emit(postPos, postNrm, POST_TINT, base, tx, tz);
+      emit(plate, plateNrm, PLATE_TINT, base, tx, tz);
     }
 
     const geometry = new THREE.BufferGeometry();

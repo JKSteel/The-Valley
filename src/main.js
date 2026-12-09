@@ -8,6 +8,7 @@ import { Terrain } from './terrain.js';
 import { createOcean } from './ocean.js';
 import { createIceWall } from './ice-wall.js';
 import { Trail } from './trail.js';
+import { GroundCover } from './ground-cover.js';
 import { FirstPersonControls } from './controls.js';
 import { Post } from './post.js';
 import { createUI } from './ui.js';
@@ -55,6 +56,9 @@ async function start() {
   const trail = new Trail(atmosphere, heightfield, terrain);
   scene.add(trail.group);
 
+  const cover = new GroundCover(atmosphere, heightfield, biomefield, terrain, trail.ground);
+  scene.add(cover.group);
+
   const controls = new FirstPersonControls(
     camera, renderer.domElement, trail.ground, trail.walk);
 
@@ -86,6 +90,7 @@ async function start() {
 
     controls.update(dt);
     terrain.update(camera);
+    cover.update(renderer, camera);
     atmosphere.update(elapsed);
     post.update(elapsed, atmosphere.sunDir);
     ui.update(frameTime, controls);
