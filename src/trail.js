@@ -11,6 +11,7 @@ import { CAMERA, TRAIL } from './config.js';
 
 const MARKER_VERTEX = /* glsl */`
   attribute vec3 aTint;
+  attribute vec2 aAxis;   // the pole's centre, x and z
 
   varying vec3 vWorldPos;
   varying vec3 vTint;
@@ -19,7 +20,10 @@ const MARKER_VERTEX = /* glsl */`
   void main() {
     vTint = aTint;
     vNormal = normal;
+    // Thicker with distance, or the next pole along would be narrower than a pixel.
+    float widen = 1.0 + max(length(aAxis - cameraPosition.xz) - 30.0, 0.0) * 0.012;
     vWorldPos = position;
+    vWorldPos.xz = aAxis + (position.xz - aAxis) * widen;
     gl_Position = projectionMatrix * viewMatrix * vec4(vWorldPos, 1.0);
   }
 `;
@@ -75,46 +79,41 @@ export class Trail {
   }
 
   _buildMarkers(atmosphere, shared) {
-    // A DOC-style orange triangle on a weathered post, plate square to the
-    // direction of travel so it faces you as you walk up to it.
-    const post = new THREE.BoxGeometry(0.07, 1.35, 0.07)
-      .translate(0, 0.675, 0).toNonIndexed();
-    const postPos = post.attributes.position.array;
-    const postNrm = post.attributes.normal.array;
+    // An alpine pole: a metal rod with an orange sleeve near the top. It runs a little
+    // below the ground so that bumps fading with distance cannot lift it clear.
+    const rod = new THREE.CylinderGeometry(0.016, 0.016, 1.9, 8, 1, true)
+      .translate(0, 0.85, 0).toNonIndexed();
+    const sleeve = new THREE.CylinderGeometry(0.05, 0.05, 0.42, 14)
+      .translate(0, 1.5, 0).toNonIndexed();
 
-    const plate = new Float32Array([
-      -0.13, 1.00, 0.0,   0.13, 1.00, 0.0,   0.0, 1.33, 0.0,
-    ]);
-    const plateNrm = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]);
-
-    const POST_TINT = new THREE.Color().setHex(0x2b2620, THREE.SRGBColorSpace);
-    const PLATE_TINT = new THREE.Color().setHex(0xff6a13, THREE.SRGBColorSpace);
+    const ROD_TINT = new THREE.Color().setHex(0x8f9396, THREE.SRGBColorSpace);
+    const SLEEVE_TINT = new THREE.Color().setHex(0xff6a13, THREE.SRGBColorSpace);
 
     const spacing = Math.max(20, TRAIL.markerSpacing);
 
-    const positions = [], normals = [], tints = [];
+    const positions = [], normals = [], tints = [], axes = [];
 
-    const emit = (src, nrm, tint, base, tx, tz) => {
-      for (let v = 0; v < src.length; v += 3) {
-        const lx = src[v], ly = src[v + 1], lz = src[v + 2];
-        // Rotate so local +z runs along the trail.
-        positions.push(base.x + lx * tz + lz * tx, this.ground(base.x, base.z) + ly, base.z - lx * tx + lz * tz);
-        normals.push(nrm[v] * tz + nrm[v + 2] * tx, nrm[v + 1],
-                     -nrm[v] * tx + nrm[v + 2] * tz);
+    const emit = (shape, tint, x, z) => {
+      const p = shape.attributes.position.array, n = shape.attributes.normal.array;
+      const ground = this.ground(x, z);
+      for (let v = 0; v < p.length; v += 3) {
+        positions.push(x + p[v], ground + p[v + 1], z + p[v + 2]);
+        normals.push(n[v], n[v + 1], n[v + 2]);
         tints.push(tint.r, tint.g, tint.b);
+        axes.push(x, z);
       }
     };
 
-    for (const { x, z, tx, tz } of this.walk.markers(spacing, TRAIL.markerOffset)) {
-      const base = { x, z };
-      emit(postPos, postNrm, POST_TINT, base, tx, tz);
-      emit(plate, plateNrm, PLATE_TINT, base, tx, tz);
+    for (const { x, z } of this.walk.markers(spacing, TRAIL.markerOffset)) {
+      emit(rod, ROD_TINT, x, z);
+      emit(sleeve, SLEEVE_TINT, x, z);
     }
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
     geometry.setAttribute('aTint', new THREE.Float32BufferAttribute(tints, 3));
+    geometry.setAttribute('aAxis', new THREE.Float32BufferAttribute(axes, 2));
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
 
     const material = new THREE.ShaderMaterial({
