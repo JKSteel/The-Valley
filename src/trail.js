@@ -21,7 +21,7 @@ const MARKER_VERTEX = /* glsl */`
     vTint = aTint;
     vNormal = normal;
     // Thicker with distance, or the next pole along would be narrower than a pixel.
-    float widen = 1.0 + max(length(aAxis - cameraPosition.xz) - 30.0, 0.0) * 0.012;
+    float widen = 1.0 + max(length(aAxis - cameraPosition.xz) - 30.0, 0.0) * 0.03;
     vWorldPos = position;
     vWorldPos.xz = aAxis + (position.xz - aAxis) * widen;
     gl_Position = projectionMatrix * viewMatrix * vec4(vWorldPos, 1.0);
@@ -81,10 +81,10 @@ export class Trail {
   _buildMarkers(atmosphere, shared) {
     // An alpine pole: a metal rod with an orange sleeve near the top. It runs a little
     // below the ground so that bumps fading with distance cannot lift it clear.
-    const rod = new THREE.CylinderGeometry(0.016, 0.016, 1.9, 8, 1, true)
-      .translate(0, 0.85, 0).toNonIndexed();
-    const sleeve = new THREE.CylinderGeometry(0.05, 0.05, 0.42, 14)
-      .translate(0, 1.5, 0).toNonIndexed();
+    const rod = new THREE.CylinderGeometry(0.014, 0.014, 1.15, 8, 1, true)
+      .translate(0, 0.425, 0).toNonIndexed();
+    const sleeve = new THREE.CylinderGeometry(0.019, 0.019, 0.24, 12)
+      .translate(0, 0.86, 0).toNonIndexed();
 
     const ROD_TINT = new THREE.Color().setHex(0x8f9396, THREE.SRGBColorSpace);
     const SLEEVE_TINT = new THREE.Color().setHex(0xff6a13, THREE.SRGBColorSpace);
