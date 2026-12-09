@@ -17,8 +17,8 @@ import { GROUND } from './config.js';
 // shading depends only on world position, so which of them wins the depth test
 // makes no visible difference.
 
-const SEGS      = 128;   // cells per side, every level
-const LEVELS    = 12;
+const SEGS      = 256;   // cells per side, every level
+const LEVELS    = 11;
 const FINEST    = CELL / 32;
 
 const HALF = SEGS / 2;

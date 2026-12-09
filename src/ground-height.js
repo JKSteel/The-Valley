@@ -11,12 +11,12 @@
 // Each octave fades out while the mesh around it can still draw it, so no level
 // of detail ever holds a bump too small for its cells.
 const OCTAVES = [
-  { wavelength: 90.0, height: 3.20, full: 600, gone: 1050, snow: 0.85, angle: 3.6 },
-  { wavelength: 38.0, height: 1.80, full: 250, gone: 430, snow: 0.70, angle: 5.3 },
-  { wavelength: 16.0, height: 0.62, full: 130, gone: 225, snow: 0.60, angle: 0.5 },
-  { wavelength: 6.1,  height: 0.28, full: 34,  gone: 56,  snow: 0.40, angle: 1.7 },
-  { wavelength: 2.3,  height: 0.10, full: 16,  gone: 27,  snow: 0.15, angle: 2.9 },
-  { wavelength: 0.93, height: 0.04, full: 8,   gone: 14,  snow: 0.05, angle: 4.1 },
+  { wavelength: 90.0, height: 3.20, full: 1200, gone: 2100, snow: 0.85, angle: 3.6 },
+  { wavelength: 38.0, height: 1.80, full: 500, gone: 860, snow: 0.70, angle: 5.3 },
+  { wavelength: 16.0, height: 0.62, full: 260, gone: 450, snow: 0.60, angle: 0.5 },
+  { wavelength: 6.1,  height: 0.28, full: 68,  gone: 112,  snow: 0.40, angle: 1.7 },
+  { wavelength: 2.3,  height: 0.10, full: 32,  gone: 54,  snow: 0.15, angle: 2.9 },
+  { wavelength: 0.93, height: 0.04, full: 16,  gone: 28,  snow: 0.05, angle: 4.1 },
 ];
 
 const TUSSOCK_SHARE = 0.72;   // bumps on tussock, relative to bare alpine ground
