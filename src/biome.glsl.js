@@ -68,9 +68,10 @@ const vec3 C_BEECH   = vec3(0.26, 0.33, 0.23);
 
 // detail.x = feature size, detail.y = strength, detail.z = wet sheen
 // cover = how much of the ground is tussock, stones and alpine plants, for what
-// stands on it. Snow buries all three.
+// stands on it. Snow buries all three. foliage is the colour of whatever grows here,
+// which unlike albedo does not turn to rock or snow where the ground does.
 void surfaceAt(vec4 field, vec2 wp, vec2 rel, float height, float slope, float footprint,
-               out vec3 albedo, out vec3 detail, out float snow, out vec4 cover) {
+               out vec3 albedo, out vec3 detail, out float snow, out vec4 cover, out vec3 foliage) {
   float moisture = field.x, substrate = field.y, channel = field.z;
 
   // Thresholds are placed against the measured fbm distribution (mean 0.500,
@@ -109,7 +110,7 @@ void surfaceAt(vec4 field, vec2 wp, vec2 rel, float height, float slope, float f
   // Each band's noise only runs where that band can show, which is most of the
   // cost of the ground: full snow and the valley floor need neither.
   float beech = 0.0, plants = 0.0;
-  vec3 highGround = C_ROCK;
+  vec3 highGround = C_ROCK, grasses = C_SNOWGRASS, alpineFlora = C_HERB;
   if (mountain > 0.0 && snow < 1.0) {
 
   // Treeline: tussock and scrub, with tongues of beech that thin out with height.
@@ -123,6 +124,7 @@ void surfaceAt(vec4 field, vec2 wp, vec2 rel, float height, float slope, float f
   float beechLine = mix(0.47, 0.68, climb);
   beech = smoothstep(beechLine - 0.012, beechLine + 0.012, stand)
               * (1.0 - smoothstep(0.24, 0.38, slope));
+  grasses = treeline;
   treeline = mix(treeline, C_BEECH, beech);
   }
 
@@ -134,6 +136,7 @@ void surfaceAt(vec4 field, vec2 wp, vec2 rel, float height, float slope, float f
   plants = smoothstep(0.49, 0.57, patches) * (1.0 - smoothstep(0.10, 0.24, slope))
                * (1.0 - smoothstep(uBands.y, uBands.z, alt));
   vec3 flora = mix(C_HERB, C_CUSHION, smoothstep(0.52, 0.62, softNoise(rel, 1.3, 9.0, footprint)));
+  alpineFlora = flora;
   alpineGround = mix(rocky, flora, plants);
   }
 
@@ -154,6 +157,9 @@ void surfaceAt(vec4 field, vec2 wp, vec2 rel, float height, float slope, float f
   cover = vec4((1.0 - alpineBand) * (1.0 - beech) * bare,
                alpineBand * (1.0 - plants) * (1.0 - smoothstep(0.42, 0.62, slope)),
                alpineBand * plants * bare, 0.0) * mountain * (1.0 - snow);
+
+  foliage = mix(alpineFlora, grasses, cover.x / max(cover.x + cover.z, 0.001));
+  foliage = mix(vec3(dot(foliage, vec3(0.2126, 0.7152, 0.0722))), foliage, uChroma);
 
   // Pulling toward each surface's own luminance rather than toward grey keeps
   // the value structure intact while the chroma comes off.
@@ -189,7 +195,8 @@ void groundSurface(vec2 rel, float height, float dist, out vec3 albedo, out vec3
   vec2 uv = (wp - uField.x) / uField.y;
   float snow;
   vec4 cover;
-  surfaceAt(texture2D(uBiome, uv), wp, rel, height, slope, footprint, albedo, detail, snow, cover);
+  vec3 foliage;
+  surfaceAt(texture2D(uBiome, uv), wp, rel, height, slope, footprint, albedo, detail, snow, cover, foliage);
 
   // The real bumps, which the mesh only draws at its vertices.
   vec3 bumps = groundBumps(wp, length(rel), height);

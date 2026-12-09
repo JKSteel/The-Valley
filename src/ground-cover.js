@@ -40,6 +40,11 @@ const PLACE_PASS = (kind) => /* glsl */`
   layout(location = 0) out vec4 outPlace;   // position, size
   layout(location = 1) out vec4 outLook;    // colour, spin
 
+  // Plants need real cover. The thin edge of a patch is still bare ground to look at.
+  float growing(float amount) {
+    return smoothstep(0.3, 0.7, amount);
+  }
+
   float chance(ivec2 cell, int seed) {
     return float(octaveHash(cell, seed)) / 4294967295.0;
   }
@@ -58,11 +63,11 @@ const PLACE_PASS = (kind) => /* glsl */`
 
     // This pass draws with a camera at the origin, so wp works as the relative
     // position too. The footprint is zero because nothing here is on screen.
-    vec3 albedo, detail;
+    vec3 albedo, detail, foliage;
     float snow;
     vec4 cover;
     surfaceAt(texture2D(uBiome, (wp - uField.x) / uField.y), wp, wp, height, steep, 0.0,
-              albedo, detail, snow, cover);
+              albedo, detail, snow, cover, foliage);
     float tone = uGround.x * (0.78 + 0.44 * vnoise(wp * 0.0016));
 
     float size, sink, share;
@@ -316,18 +321,18 @@ const CHOOSE_FAR_STONE = /* glsl */`
 `;
 
 const CHOOSE_FAR_TUFT = /* glsl */`
-    share = cover.x * 0.9 + cover.z * 0.4;
+    share = growing(cover.x) * 0.9 + growing(cover.z) * 0.4;
     size = mix(mix(0.5, 0.9, r), mix(1.3, 2.3, r), cover.x / max(cover.x + cover.z, 0.001));
     sink = -0.1;
-    colour = albedo * tone * (0.65 + 0.6 * tint);
+    colour = foliage * tone * (0.65 + 0.6 * tint);
 `;
 
 const CHOOSE_TUFT = /* glsl */`
-    share = cover.x * 0.78 + cover.z * 0.5;
+    share = growing(cover.x) * 0.78 + growing(cover.z) * 0.5;
     float tussock = cover.x / max(cover.x + cover.z, 0.001);
     size = mix(mix(0.14, 0.3, r), mix(0.65, 1.15, r), tussock);
     sink = -0.03;
-    colour = albedo * tone * (0.8 + 0.4 * tint);
+    colour = foliage * tone * (0.8 + 0.4 * tint);
 `;
 
 const CHOICES = {
