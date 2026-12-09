@@ -20,8 +20,10 @@ import { COVER, TRAIL, glslFloat } from './config.js';
 // surface in the right biome and colour: running those functions for every vertex
 // of every object instead would cost far more, and on the CPU they do not exist.
 //
-// Objects shrink away toward the edge of the window. There is no pop to see, and the
-// painted ground takes over from them.
+// A kind can have several meshes. All of them read the same texture, the nearer ones
+// only its middle, and each object changes mesh at a distance of its own, so there is
+// no ring where the detail visibly drops. Objects shrink away only at the outer edge
+// of the kind, and at its inner edge if it has one.
 
 const PLACE_PASS = (kind) => /* glsl */`
   precision highp float;
@@ -63,7 +65,7 @@ const PLACE_PASS = (kind) => /* glsl */`
               albedo, detail, snow, cover);
     float tone = uGround.x * (0.78 + 0.44 * vnoise(wp * 0.0016));
 
-    float size, sink;
+    float size, sink, share;
     vec3 colour;
     ${kind.choose}
 
@@ -78,20 +80,28 @@ const PLACE_PASS = (kind) => /* glsl */`
   }
 `;
 
-const INSTANCE_GLSL = (kind) => /* glsl */`
+const INSTANCE_GLSL = (kind, mesh) => /* glsl */`
   uniform sampler2D uPlace;
   uniform sampler2D uLook;
+  uniform ivec2 uSlots;    // where this mesh's part of the texture starts
 
   vec4 place, look;
   float scale;
 
-  // Sets place, look and scale. False if this object is not there.
+  // Sets place, look and scale. False if this object is not there, or belongs to
+  // another of this kind's meshes at this distance.
   bool readInstance() {
-    ivec2 slot = ivec2(gl_InstanceID % ${kind.count}, gl_InstanceID / ${kind.count});
+    ivec2 slot = ivec2(gl_InstanceID % ${mesh.count}, gl_InstanceID / ${mesh.count}) + uSlots;
     place = texelFetch(uPlace, slot, 0);
+    if (place.w <= 0.0) return false;
+
     look = texelFetch(uLook, slot, 0);
     float dist = length(place.xyz - cameraPosition);
+    float swap = fract(look.w * 37.0) * ${glslFloat(SWAP_SCATTER)};
+    if (dist < ${glslFloat(mesh.from)} - swap || dist >= ${glslFloat(mesh.to)} - swap) return false;
+
     scale = place.w * (1.0 - smoothstep(${glslFloat(kind.reach * 0.72)}, ${glslFloat(kind.reach * 0.95)}, dist));
+    ${kind.from ? `scale *= smoothstep(${glslFloat(kind.from)}, ${glslFloat(kind.from * 1.4)}, dist);` : ''}
     return scale > 0.0;
   }
 
@@ -101,8 +111,8 @@ const INSTANCE_GLSL = (kind) => /* glsl */`
   }
 `;
 
-const STONE_VERTEX = (kind) => /* glsl */`
-  ${INSTANCE_GLSL(kind)}
+const STONE_VERTEX = (kind, mesh) => /* glsl */`
+  ${INSTANCE_GLSL(kind, mesh)}
 
   varying vec3 vWorldPos;
   varying vec3 vNormal;
@@ -126,7 +136,8 @@ const STONE_VERTEX = (kind) => /* glsl */`
     vec3 n = normal / shape;
     n = vec3(n.x, cl * n.y - sl * n.z, sl * n.y + cl * n.z);
 
-    vNormal = spun(n, spin * 6.2832);
+    // Facets turned from a low sun would turn a far boulder into a black dot.
+    vNormal = mix(spun(n, spin * 6.2832), vec3(0.0, 1.0, 0.0), ${glslFloat(mesh.soften)} * length(n));
     vColour = look.rgb;
     vSurface = position * 3.1 + spin * 40.0;
     vLift = p.y;
@@ -157,8 +168,8 @@ const STONE_FRAGMENT = /* glsl */`
   }
 `;
 
-const TUFT_VERTEX = (kind) => /* glsl */`
-  ${INSTANCE_GLSL(kind)}
+const TUFT_VERTEX = (kind, mesh) => /* glsl */`
+  ${INSTANCE_GLSL(kind, mesh)}
   uniform float uTime;
 
   attribute vec3 aSide;    // half the blade's width, as a direction
@@ -176,7 +187,8 @@ const TUFT_VERTEX = (kind) => /* glsl */`
     float dist = length(place.xyz - cameraPosition);
 
     // Blades wider than life further out: a thin one would break up between pixels.
-    vec3 p = position + aSide * (1.0 + dist * 0.07);
+    // A mesh with fewer of them widens to keep the same mass.
+    vec3 p = position + aSide * (1.0 + dist * 0.07) * ${glslFloat(mesh.widen)};
     p = spun(p, spin) * scale;
 
     // A slow lean in the wind, more toward the tip.
@@ -282,34 +294,57 @@ export function tuftGeometry(blades, segments) {
 // How each kind decides, from the surface here, whether it is present and what it
 // looks like. share, size and sink are per cell; r and tint are random in 0..1.
 const CHOOSE_STONE = /* glsl */`
-    float share = cover.y * 0.6 + snow * 0.04;
+    share = cover.y * 0.6 + snow * 0.04;
     size = mix(0.1, 0.9, r * r * r * r);
     sink = -0.18;
     colour = mix(albedo, mix(C_ROCK, C_SCREE, tint), 0.75) * tone * (0.8 + 0.4 * tint);
 `;
 
 const CHOOSE_PEBBLE = /* glsl */`
-    float share = cover.y * 0.75 + cover.x * 0.1;
+    share = cover.y * 0.75 + cover.x * 0.1;
     size = mix(0.025, 0.11, r * r);
     sink = -0.1;
     colour = mix(albedo, mix(C_ROCK, C_SCREE, tint), 0.6) * tone * (0.75 + 0.5 * tint);
 `;
 
+// Far marks are sparse, so each is a large clump or boulder standing in for many.
+const CHOOSE_FAR_STONE = /* glsl */`
+    share = cover.y * 0.5;
+    size = mix(0.3, 1.3, r * r);
+    sink = -0.25;
+    colour = mix(albedo, mix(C_ROCK, C_SCREE, tint), 0.45) * tone * (0.85 + 0.3 * tint);
+`;
+
+const CHOOSE_FAR_TUFT = /* glsl */`
+    share = cover.x * 0.9 + cover.z * 0.4;
+    size = mix(mix(0.5, 0.9, r), mix(1.3, 2.3, r), cover.x / max(cover.x + cover.z, 0.001));
+    sink = -0.1;
+    colour = albedo * tone * (0.65 + 0.6 * tint);
+`;
+
 const CHOOSE_TUFT = /* glsl */`
-    float share = cover.x * 0.78 + cover.z * 0.5;
+    share = cover.x * 0.78 + cover.z * 0.5;
     float tussock = cover.x / max(cover.x + cover.z, 0.001);
     size = mix(mix(0.14, 0.3, r), mix(0.65, 1.15, r), tussock);
     sink = -0.03;
     colour = albedo * tone * (0.8 + 0.4 * tint);
 `;
 
-const CHOICES = { stones: CHOOSE_STONE, pebbles: CHOOSE_PEBBLE, tufts: CHOOSE_TUFT };
+const CHOICES = {
+  stones: CHOOSE_STONE, pebbles: CHOOSE_PEBBLE, tufts: CHOOSE_TUFT,
+  farStones: CHOOSE_FAR_STONE, farTufts: CHOOSE_FAR_TUFT,
+};
+const TUFT_KINDS = new Set(['tufts', 'farTufts']);
+
+// How far ahead of its mesh's limit each object may change, in metres.
+const SWAP_SCATTER = 8;
 
 export class GroundCover {
   constructor(atmosphere, heightfield, biomefield, terrain, ground) {
     this.group = new THREE.Group();
     this.ground = ground;
     this.kinds = [];
+    this.quarters = [];
     this._uniforms = terrain.groundUniforms;
     this._tone = this._chroma = NaN;
 
@@ -321,19 +356,17 @@ export class GroundCover {
       ...terrain.groundUniforms,
     };
 
-    this._add('stones', COVER.stones, atmosphere, worldUniforms, stoneGeometry(1), STONE_VERTEX, STONE_FRAGMENT);
-    this._add('pebbles', COVER.pebbles, atmosphere, worldUniforms, stoneGeometry(0), STONE_VERTEX, STONE_FRAGMENT);
-    this._add('tufts', COVER.tufts, atmosphere, worldUniforms, tuftGeometry(COVER.tufts.blades, 3), TUFT_VERTEX, TUFT_FRAGMENT);
+    for (const name of Object.keys(COVER)) this._add(name, COVER[name], atmosphere, worldUniforms);
+    this.reach = Math.max(...this.kinds.map(kind => kind.reach));
 
     this._camera = new THREE.Camera();   // at the origin: see the note in the pass
   }
 
-  _add(name, settings, atmosphere, worldUniforms, shape, vertex, fragment) {
-    const kind = {
-      ...settings,
-      count: Math.ceil(2 * settings.reach / settings.spacing / 2) * 2,   // even, so a cell sits at the middle
-      choose: CHOICES[name],
-    };
+  _add(name, settings, atmosphere, worldUniforms) {
+    // Even, so that a cell sits at the middle.
+    const cellsWithin = reach => Math.ceil(reach / settings.spacing) * 2;
+    const reach = settings.meshes.at(-1).to;
+    const kind = { ...settings, reach, count: cellsWithin(reach), choose: CHOICES[name] };
 
     const target = new THREE.WebGLRenderTarget(kind.count, kind.count, {
       count: 2, type: THREE.FloatType, format: THREE.RGBAFormat,
@@ -356,37 +389,87 @@ export class GroundCover {
     quad.frustumCulled = false;
     scene.add(quad);
 
-    const geometry = new THREE.InstancedBufferGeometry();
-    geometry.index = shape.index;
-    for (const key of Object.keys(shape.attributes)) geometry.setAttribute(key, shape.attributes[key]);
-    geometry.instanceCount = kind.count * kind.count;
-    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
+    const tuft = TUFT_KINDS.has(name);
+    const fullBlades = settings.meshes[0].blades;
+    let from = 0;
+    for (const { to, detail, blades, segments } of settings.meshes) {
+      const shape = tuft ? tuftGeometry(blades, segments) : stoneGeometry(detail);
+      const widen = tuft ? Math.sqrt(fullBlades / blades) : 1;
 
-    const material = new THREE.ShaderMaterial({
-      uniforms: {
-        ...atmosphere.uniforms,
-        ...worldUniforms,
-        uPlace: { value: target.textures[0] },
-        uLook:  { value: target.textures[1] },
-      },
-      vertexShader: vertex(kind),
-      fragmentShader: fragment,
-      side: name === 'tufts' ? THREE.DoubleSide : THREE.FrontSide,
-      fog: false,
-    });
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.frustumCulled = false;
-    mesh.renderOrder = -1;   // before the terrain, so its costly pixels under an object are never shaded
-    this.group.add(mesh);
+      // A nearer mesh only needs the middle of the square, which is what lets it have
+      // so many more vertices.
+      const span = Math.min(kind.count, cellsWithin(to));
+      const start = (kind.count - span) / 2;
 
-    this.kinds.push({ spacing: kind.spacing, target, scene, uBase, uEye });
+      // Past the closest objects, none can reach into view from a quarter of the
+      // square the view does not enter, so each quarter is drawn only when it does.
+      const pieces = from > 0
+        ? [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => ({ x, z, span: span / 2,
+            slots: [start + (x > 0 ? span / 2 : 0), start + (z > 0 ? span / 2 : 0)] }))
+        : [{ span, slots: [start, start] }];
+
+      for (const piece of pieces) {
+        const mesh = { from, to, widen, count: piece.span, soften: settings.soften ?? 0 };
+        const geometry = new THREE.InstancedBufferGeometry();
+        geometry.index = shape.index;
+        for (const key of Object.keys(shape.attributes)) geometry.setAttribute(key, shape.attributes[key]);
+        geometry.instanceCount = piece.span * piece.span;
+        geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
+
+        const material = new THREE.ShaderMaterial({
+          uniforms: {
+            ...atmosphere.uniforms,
+            ...worldUniforms,
+            uPlace: { value: target.textures[0] },
+            uLook:  { value: target.textures[1] },
+            uSlots: { value: piece.slots },
+          },
+          vertexShader: (tuft ? TUFT_VERTEX : STONE_VERTEX)(kind, mesh),
+          fragmentShader: tuft ? TUFT_FRAGMENT : STONE_FRAGMENT,
+          side: tuft ? THREE.DoubleSide : THREE.FrontSide,
+          fog: false,
+        });
+        const drawn = new THREE.Mesh(geometry, material);
+        drawn.name = name;
+        drawn.frustumCulled = false;
+        drawn.renderOrder = -1;   // before the terrain, so its costly pixels under an object are never shaded
+        this.group.add(drawn);
+        if (piece.x) this.quarters.push({ drawn, x: piece.x, z: piece.z });
+      }
+      from = to;
+    }
+
+    this.kinds.push({ spacing: kind.spacing, reach, target, scene, uBase, uEye });
+  }
+
+  // Which quarters around the camera its view enters, from the directions of the view's
+  // four corners on the ground plane. Looking steeply down, they can surround a quarter
+  // without any lying in it, so everything draws. The tolerance is a few degrees: an
+  // object standing just over the line still has width.
+  _cullQuarters(camera) {
+    const e = camera.matrixWorld.elements;
+    const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), tanH = tanV * camera.aspect;
+    const steep = Math.abs(e[9]) > 0.6;
+
+    for (const quarter of this.quarters) {
+      let seen = steep;
+      for (let c = 0; !seen && c < 4; c++) {
+        const h = c & 1 ? tanH : -tanH, v = c & 2 ? tanV : -tanV;
+        const rx = e[0] * h + e[4] * v - e[8], rz = e[2] * h + e[6] * v - e[10];
+        const length = Math.hypot(rx, rz) || 1;
+        seen = rx / length * quarter.x > -0.12 && rz / length * quarter.z > -0.12;
+      }
+      quarter.drawn.visible = seen;
+    }
   }
 
   update(renderer, camera) {
     const { x, y, z } = camera.position;
     // Nothing is in reach from high in the air.
-    this.group.visible = y - this.ground(x, z) < COVER.tufts.reach;
+    this.group.visible = y - this.ground(x, z) < this.reach;
     if (!this.group.visible) return;
+
+    this._cullQuarters(camera);
 
     // Objects carry their colour, so the panel's sliders have to reach them too.
     const tone = this._uniforms.uGround.value.x, chroma = this._uniforms.uChroma.value;

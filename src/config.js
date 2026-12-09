@@ -226,13 +226,19 @@ export const CAMERA = {
   fov:       58,
 };
 
-// What stands on the ground near the walker. Spacing is one object at most per grid
-// cell of that size, and reach is how far away they have all shrunk to nothing.
-// clearance keeps the walked line free; onTrack is the size kept inside it.
+// What stands on the ground. Spacing is one object at most per grid cell of that size;
+// clearance keeps the walked line free, and onTrack is the size kept inside it.
+//
+// Each kind lists its meshes from near to far, each drawn out to its own distance.
+// Within a kind they are the same objects in the same places, only with less geometry
+// further out, so swapping one for the next moves nothing. The sparse kinds take over
+// where those run out: fewer, larger marks standing in for what is too small to draw.
 export const COVER = {
-  stones:  { spacing: 1.6,  reach: 32, seed: 11, clearance: 1.0, onTrack: 0.0 },
-  pebbles: { spacing: 0.45, reach: 10, seed: 23, clearance: 0.0, onTrack: 1.0 },
-  tufts:   { spacing: 1.1,  reach: 30, seed: 37, clearance: 1.0, onTrack: 0.0, blades: 34 },
+  stones:     { spacing: 1.6,  seed: 11, clearance: 1.0, onTrack: 0.0, meshes: [{ detail: 1, to: 45 }, { detail: 0, to: 150 }] },
+  pebbles:    { spacing: 0.45, seed: 23, clearance: 0.0, onTrack: 1.0, meshes: [{ detail: 0, to: 12 }] },
+  tufts:      { spacing: 1.1,  seed: 37, clearance: 1.0, onTrack: 0.0, meshes: [{ blades: 34, segments: 3, to: 25 }, { blades: 14, segments: 2, to: 55 }, { blades: 5, segments: 1, to: 150 }] },
+  farStones:  { spacing: 14.0, seed: 53, clearance: 2.0, onTrack: 0.0, from: 110, soften: 0.7, meshes: [{ detail: 0, to: 900 }] },
+  farTufts:   { spacing: 9.0,  seed: 67, clearance: 2.0, onTrack: 0.0, from: 110, meshes: [{ blades: 3, segments: 1, to: 900 }] },
 };
 
 export const POST = {
