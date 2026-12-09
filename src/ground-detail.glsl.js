@@ -29,6 +29,7 @@ vec3 smoothNormal(vec2 wp) {
 // Far ground cannot show the difference, so it keeps the cheap version.
 vec3 groundNormal(vec2 wp, float dist) {
   float far = smoothstep(1200.0, 2400.0, dist);
+  if (far <= 0.0) return smoothNormal(wp);
   vec3 coarse = coarseNormal(wp);
   return far >= 1.0 ? coarse : normalize(mix(smoothNormal(wp), coarse, far));
 }

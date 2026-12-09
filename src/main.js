@@ -14,7 +14,9 @@ import { Post } from './post.js';
 import { createUI } from './ui.js';
 
 async function start() {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  // No antialias: the scene reaches the canvas through the post chain's own targets,
+  // so canvas multisampling would only ever smooth one full-screen quad.
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(innerWidth, innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;

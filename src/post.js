@@ -15,7 +15,6 @@ const GodRaysShader = {
     uSunUV:     { value: new THREE.Vector2(0.5, 0.5) },
     uStrength:  { value: POST.godrayStrength },
     uDecay:     { value: POST.godrayDecay },
-    uVisible:   { value: 0 },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
@@ -27,15 +26,13 @@ const GodRaysShader = {
   fragmentShader: /* glsl */`
     uniform sampler2D tDiffuse;
     uniform vec2  uSunUV;
-    uniform float uStrength, uDecay, uVisible;
+    uniform float uStrength, uDecay;
     varying vec2 vUv;
 
     const int SAMPLES = 40;
 
     void main() {
       vec4 scene = texture2D(tDiffuse, vUv);
-
-      if (uVisible < 0.5 || uStrength <= 0.0) { gl_FragColor = scene; return; }
 
       // March toward the sun, accumulating only what is already very bright.
       // Dark terrain therefore occludes the shafts for free — no separate
@@ -137,7 +134,10 @@ export class Post {
     this._v.copy(this.camera.position).addScaledVector(sunDir, 20000).project(this.camera);
     this.godrays.uniforms.uSunUV.value.set(this._v.x * 0.5 + 0.5, this._v.y * 0.5 + 0.5);
 
-    this.godrays.uniforms.uVisible.value = this._fwd.dot(sunDir) > 0.0 ? 1 : 0;
+    // With the sun behind the camera or past the point the shafts fade out, drop the
+    // pass altogether rather than copy the whole frame through it.
+    const reach = Math.max(Math.abs(this._v.x), Math.abs(this._v.y)) * 0.5;
+    this.godrays.enabled = this.godrays.uniforms.uStrength.value > 0 && reach < 0.85 && this._fwd.dot(sunDir) > 0;
 
     this.final.uniforms.uTime.value = elapsed;
   }

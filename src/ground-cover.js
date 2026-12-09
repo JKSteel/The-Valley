@@ -15,8 +15,8 @@ import { COVER, TRAIL, glslFloat } from './config.js';
 // ground there, so objects stay put as the window slides over them and nothing has
 // to be stored or streamed.
 //
-// A small texture holds one pixel per object, and a pass redraws it every frame with
-// the same functions the ground uses. That is what puts an object on the visible
+// A small texture holds one pixel per object, and a pass redraws it whenever the
+// camera crosses into a new grid cell, with the same functions the ground uses. That is what puts an object on the visible
 // surface in the right biome and colour: running those functions for every vertex
 // of every object instead would cost far more, and on the CPU they do not exist.
 //
@@ -310,6 +310,8 @@ export class GroundCover {
     this.group = new THREE.Group();
     this.ground = ground;
     this.kinds = [];
+    this._uniforms = terrain.groundUniforms;
+    this._tone = this._chroma = NaN;
 
     const worldUniforms = {
       uHeight: { value: heightfield.texture },
@@ -339,7 +341,7 @@ export class GroundCover {
       depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
     });
 
-    const uBase = { value: new THREE.Vector2() };
+    const uBase = { value: new THREE.Vector2(NaN, NaN) };
     const uEye = { value: new THREE.Vector3() };
     const pass = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -374,6 +376,7 @@ export class GroundCover {
     });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.frustumCulled = false;
+    mesh.renderOrder = -1;   // before the terrain, so its costly pixels under an object are never shaded
     this.group.add(mesh);
 
     this.kinds.push({ spacing: kind.spacing, target, scene, uBase, uEye });
@@ -385,9 +388,18 @@ export class GroundCover {
     this.group.visible = y - this.ground(x, z) < COVER.tufts.reach;
     if (!this.group.visible) return;
 
+    // Objects carry their colour, so the panel's sliders have to reach them too.
+    const tone = this._uniforms.uGround.value.x, chroma = this._uniforms.uChroma.value;
+    const retuned = tone !== this._tone || chroma !== this._chroma;
+    this._tone = tone;
+    this._chroma = chroma;
+
     const previous = renderer.getRenderTarget();
     for (const { spacing, target, scene, uBase, uEye } of this.kinds) {
-      uBase.value.set(Math.floor(x / spacing), Math.floor(z / spacing));
+      const cellX = Math.floor(x / spacing), cellZ = Math.floor(z / spacing);
+      if (!retuned && cellX === uBase.value.x && cellZ === uBase.value.y) continue;
+
+      uBase.value.set(cellX, cellZ);
       uEye.value.set(x, y, z);
       renderer.setRenderTarget(target);
       renderer.render(scene, this._camera);

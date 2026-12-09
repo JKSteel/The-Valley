@@ -43,8 +43,8 @@ float cirrusDensity(vec3 dir) {
   return d * smoothstep(0.012, 0.16, up) * (1.0 - smoothstep(0.55, 1.0, up));
 }
 
-vec3 skyColor(vec3 dir) {
-  dir = normalize(dir);
+// cirrus is the deck's coverage along dir, which skyColor below works out.
+vec3 skyWith(vec3 dir, float cirrus) {
   float h = dir.y;
 
   // Azimuthal position in the directional colour field: +1 west (sunward),
@@ -76,7 +76,6 @@ vec3 skyColor(vec3 dir) {
 
   // Cirrus, lit from beneath by a sun that is nearly on the horizon
   float cd = dot(dir, uSunDir);
-  float cirrus = cirrusDensity(dir);
   if (cirrus > 0.001) {
     float lit = pow(max(cd, 0.0), 2.0);
     vec3 cirrusCol = mix(uEastHorizon * 1.1, uWestHorizon * 1.5, smoothstep(-0.4, 0.9, w));
@@ -101,6 +100,11 @@ vec3 skyColor(vec3 dir) {
   return col;
 }
 
+vec3 skyColor(vec3 dir) {
+  dir = normalize(dir);
+  return skyWith(dir, cirrusDensity(dir));
+}
+
 // Exponential height mist, integrated analytically along the view ray.
 // Density halves every uMist.y metres of altitude, which is what hides the
 // ocean and the ice wall from the valley floor and uncovers them on the ridge.
@@ -121,7 +125,11 @@ vec3 applyAerial(vec3 color, vec3 worldPos, vec3 camPos) {
   }
   float transmittance = exp(-max(optical, 0.0));
 
-  vec3 mistCol = skyColor(rd);
+  // Clear air: the mist is too thin here to change a whole 8-bit step.
+  if (transmittance > 0.9985) return color;
+
+  // The mist is below the cirrus deck, so it has no clouds in it.
+  vec3 mistCol = skyWith(rd, 0.0);
   float cosT = dot(rd, uSunDir);
   mistCol += uSunHalo * phaseHG(cosT, uMist.w) * uMist.z;
 

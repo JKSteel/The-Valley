@@ -99,37 +99,52 @@ void surfaceAt(vec4 field, vec2 wp, vec2 rel, float height, float slope, float f
   // 0.29 is 45, 0.5 is 60.
   float alt = height + (vnoise(wp * 0.0023) - 0.5) * 140.0 + (vnoise(wp * 0.021) - 0.5) * 50.0;
 
-  // Treeline: tussock and scrub, with tongues of beech that thin out with height.
-  // The standing forest itself is not modelled yet; it is only the dark edge.
-  float tuft = softNoise(rel, 0.035, 0.0, footprint) * 0.6 + softNoise(rel, 0.19, 7.0, footprint) * 0.4;
-  vec3 treeline = mix(C_SNOWGRASS, C_SCRUB, smoothstep(0.50, 0.60, tuft));
-  float stand = softNoise(rel, 0.0042, 0.0, footprint) * 0.65 + softNoise(rel, 0.037, 3.0, footprint) * 0.35;
-  float climb = clamp((alt - uBands.x) / (uBands.y - uBands.x) * 0.5 + 0.5, 0.0, 1.0);
-  float beechLine = mix(0.47, 0.68, climb);
-  float beech = smoothstep(beechLine - 0.012, beechLine + 0.012, stand)
-              * (1.0 - smoothstep(0.24, 0.38, slope));
-  treeline = mix(treeline, C_BEECH, beech);
-
-  // Alpine: scree and bare rock, with plants only on the easier ground.
-  vec3 rocky = mix(C_SCREE, C_ROCK, smoothstep(0.12, 0.32, slope));
-  float patches = softNoise(rel, 0.045, 0.0, footprint) * 0.55 + softNoise(rel, 0.31, 5.0, footprint) * 0.45;
-  float plants = smoothstep(0.49, 0.57, patches) * (1.0 - smoothstep(0.10, 0.24, slope))
-               * (1.0 - smoothstep(uBands.y, uBands.z, alt));
-  vec3 flora = mix(C_HERB, C_CUSHION, smoothstep(0.52, 0.62, softNoise(rel, 1.3, 9.0, footprint)));
-  vec3 alpineGround = mix(rocky, flora, plants);
-
-  // Bluffs stay bare at any height.
   float alpineBand = smoothstep(uBands.y - 70.0, uBands.y + 70.0, alt);
-  vec3 highGround = mix(treeline, alpineGround, alpineBand);
-  highGround = mix(highGround, C_ROCK, smoothstep(0.26, 0.44, slope));
-
   float mountain = smoothstep(${glslFloat(WORLD.valleyFloorY + 500)}, ${glslFloat(WORLD.valleyFloorY + 1300)}, height);
-  albedo = mix(albedo, highGround, mountain);
-  detail = mix(detail, mix(vec3(0.70, 1.1, 0.0), vec3(1.10, 1.5, 0.0), alpineBand), mountain);
 
   // Snow, which will not sit on anything steep. This is the surface that
   // actually catches the sunset.
   snow = smoothstep(uBands.z, uBands.w, alt) * (1.0 - smoothstep(0.34, 0.70, slope));
+
+  // Each band's noise only runs where that band can show, which is most of the
+  // cost of the ground: full snow and the valley floor need neither.
+  float beech = 0.0, plants = 0.0;
+  vec3 highGround = C_ROCK;
+  if (mountain > 0.0 && snow < 1.0) {
+
+  // Treeline: tussock and scrub, with tongues of beech that thin out with height.
+  // The standing forest itself is not modelled yet; it is only the dark edge.
+  vec3 treeline = C_SNOWGRASS;
+  if (alpineBand < 1.0) {
+  float tuft = softNoise(rel, 0.035, 0.0, footprint) * 0.6 + softNoise(rel, 0.19, 7.0, footprint) * 0.4;
+  treeline = mix(C_SNOWGRASS, C_SCRUB, smoothstep(0.50, 0.60, tuft));
+  float stand = softNoise(rel, 0.0042, 0.0, footprint) * 0.65 + softNoise(rel, 0.037, 3.0, footprint) * 0.35;
+  float climb = clamp((alt - uBands.x) / (uBands.y - uBands.x) * 0.5 + 0.5, 0.0, 1.0);
+  float beechLine = mix(0.47, 0.68, climb);
+  beech = smoothstep(beechLine - 0.012, beechLine + 0.012, stand)
+              * (1.0 - smoothstep(0.24, 0.38, slope));
+  treeline = mix(treeline, C_BEECH, beech);
+  }
+
+  // Alpine: scree and bare rock, with plants only on the easier ground.
+  vec3 alpineGround = C_SCREE;
+  if (alpineBand > 0.0) {
+  vec3 rocky = mix(C_SCREE, C_ROCK, smoothstep(0.12, 0.32, slope));
+  float patches = softNoise(rel, 0.045, 0.0, footprint) * 0.55 + softNoise(rel, 0.31, 5.0, footprint) * 0.45;
+  plants = smoothstep(0.49, 0.57, patches) * (1.0 - smoothstep(0.10, 0.24, slope))
+               * (1.0 - smoothstep(uBands.y, uBands.z, alt));
+  vec3 flora = mix(C_HERB, C_CUSHION, smoothstep(0.52, 0.62, softNoise(rel, 1.3, 9.0, footprint)));
+  alpineGround = mix(rocky, flora, plants);
+  }
+
+  // Bluffs stay bare at any height.
+  highGround = mix(treeline, alpineGround, alpineBand);
+  highGround = mix(highGround, C_ROCK, smoothstep(0.26, 0.44, slope));
+  }
+
+  albedo = mix(albedo, highGround, mountain);
+  detail = mix(detail, mix(vec3(0.70, 1.1, 0.0), vec3(1.10, 1.5, 0.0), alpineBand), mountain);
+
   albedo = mix(albedo, C_SNOW, snow);
   // Round bumps go well before the snow is complete. Even a tenth of their strength
   // left under snow catches the low sun and draws bright arcs around the viewer.
