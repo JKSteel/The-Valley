@@ -16,22 +16,17 @@ export const WORLD = {
   foothillRadius: 6800,   // gentle rise begins
   ridgeRadius:   10500,   // the crest — the trail follows this band
   coastRadius:   15000,   // outer slope meets the sea
-  iceWallRadius: 36000,   // ice wall, encircling
 
   valleyFloorY:     40,
   ridgePeakY:     2200,   // must out-climb the valley mist by a wide margin
 
-  // Wall height is measured from its submerged base. Check its varying crest
-  // against the mountain skyline with tools/check-reveal.js.
-  iceWallHeight:  4800,
-  iceWallBase:    -300,   // sunk, so it rises straight out of the water
 };
 
 // DESIGN INVARIANT — the reveal.
-// Ocean and ice wall must be invisible from the valley floor and visible from
+// The sea and its fog bank must be invisible from the valley floor and visible from
 // the ridge. Two mechanisms enforce it:
 //   1. OCCLUSION — the mountain ring blocks the sight line. Load-bearing, and
-//      independent of the weather: the rim clears even the sight line to the shelf crest.
+//      independent of the weather: the rim clears even the sight line to the top of the fog.
 //   2. MIST — haze finishes off whatever occlusion leaves. At the current
 //      density this is a supporting player, not the mechanism.
 // halfHeight is what opens the view as you climb: density falls with altitude,
@@ -160,39 +155,31 @@ export const TRAIL = {
 // Flat water cannot clip anything, cannot boil, and suits the stillness of the
 // rest of the world. The ripple below is a shading detail only; there is no
 // displacement anywhere in this file.
+// The sea, as seen from the ridge. See the note in ocean.js.
 export const OCEAN = {
-  rippleScale: 0.012,   // ~83 m features
-  rippleSpeed:  0.10,
-  rippleDepth:  0.55,
-  // Already linear, not sRGB. Kept as raw numbers because converting a hex
-  // through setHex and then scaling it is how this ended up 20x too dark and
-  // reading as a black mirror.
-  deep: [0.010, 0.019, 0.030],
-};
-
-// The ice wall. Sheer by intent — flutes and strata give it scale without ever
-// suggesting a way up. It is 226 km around and has no ends, which is most of
-// what makes it read as impassable.
-export const ICE = {
-  albedo:        0.62,
-  glow:          2.4,   // light transmitted through the wall when backlit
-  // Metres the face stands proud. This is real geometry, not a normal map:
-  // without a broken silhouette, self-shadowing and parallax, shaded relief on
-  // a smooth cylinder reads as texture painted on a flat board, which is
-  // exactly what it looked like.
-  displace:       520,
-  foot:           240,  // metres the wave-planed base stands out from the face
-  crevasse:      0.22,  // fracture clefts — sparse; this is a shelf, not a serac field
-  strata:        0.25,  // layering on the face above the foot, kept faint
-  shadow:        0.55,  // strength of the low-sun shadowing across the face
-  topVariation:  0.06,  // tabular: the crest is near level, as an ice shelf is
-  waviness:       260,  // metres of radial wander
-  // 1280 puts ~3.5 vertices across the 621 m relief scale, so it displaces as
-  // geometry instead of staying a normal map. The 176 m scale still cannot be
-  // carried by the mesh and is left to shading, which is what normal maps are
-  // legitimately for.
-  radialSegments: 1280,
-  heightSegments:   80,
+  // Already linear, not sRGB.
+  deep:    [0.008, 0.021, 0.034],
+  shallow: [0.030, 0.150, 0.150],
+  shallowDepth: 28,      // metres of water over which the bed stops showing
+  roughness: 0.016,      // slope variance of waves too small ever to be drawn
+  windBearing: 235,      // degrees the wind blows toward
+  windDrift:  12,        // m/s the wind lanes travel
+  // Wavelengths are metres, slopes are peak. Each travels at its real deep-water speed.
+  swell: [
+    { turn:   0, wavelength: 520, slope: 0.014 },
+    { turn:  18, wavelength: 310, slope: 0.018 },
+    { turn: -22, wavelength: 180, slope: 0.022 },
+    { turn:  35, wavelength:  95, slope: 0.024 },
+    { turn: -40, wavelength:  48, slope: 0.024 },
+  ],
+  glitter: 0.2,          // brightness of the sun's path on the water
+  glitterLimit: 0.6,     // ceiling, as a share of sunlight, so that it keeps its shape
+  mistFloor: WORLD.valleyFloorY,
+  seaAir: 0.22,          // share of the valley's mist that hangs over open water
+  discRadius: 3e6,       // close enough to the horizon that the gap is under a pixel
+  fogDrift: 2.5,         // m/s
+  // Beyond this the sea disappears under a bank of fog, whose top runs on to the horizon.
+  fog: { radius: 38000, edge: 4000, height: 700, wander: 11000 },
 };
 
 export const CIRRUS = {
@@ -222,7 +209,7 @@ export const CAMERA = {
   trailPace: { levelDeg: 7.5, steepDeg: 35, change: 0.3 },
   sidehillApproach: 100, // metres short of a sidehill the debug jump lands
   near:       0.5,
-  far:    80000,
+  far:    4e6,    // the sea runs almost to the horizon
   fov:       58,
 };
 

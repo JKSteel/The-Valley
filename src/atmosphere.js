@@ -43,8 +43,9 @@ float cirrusDensity(vec3 dir) {
   return d * smoothstep(0.012, 0.16, up) * (1.0 - smoothstep(0.55, 1.0, up));
 }
 
-// cirrus is the deck's coverage along dir, which skyColor below works out.
-vec3 skyWith(vec3 dir, float cirrus) {
+// cirrus is the deck's coverage along dir, which skyColor below works out. sun scales
+// the disc and its tight glare, which a blurred reflection should not contain.
+vec3 skyWith(vec3 dir, float cirrus, float sun) {
   float h = dir.y;
 
   // Azimuthal position in the directional colour field: +1 west (sunward),
@@ -84,30 +85,30 @@ vec3 skyWith(vec3 dir, float cirrus) {
   }
 
   // Sun: soft halo always, solid disc through partial cirrus occlusion
-  float halo = pow(max(cd, 0.0), 340.0) * 0.85
+  float halo = pow(max(cd, 0.0), 340.0) * 0.85 * sun
              + pow(max(cd, 0.0),  14.0) * 0.20
              + pow(max(cd, 0.0),   3.0) * 0.055;
   col += uSunHalo * halo;
 
   float disc = smoothstep(uSunCos.x, uSunCos.y, cd);
-  col += uSunDisc * disc * mix(1.0, 0.35, cirrus);
+  col += uSunDisc * disc * mix(1.0, 0.35, cirrus) * sun;
 
   // Below the horizon: stay near the haze colour so distant land dissolves
   // into it rather than hitting a hard edge.
   col = mix(col, mix(hazeCol * 0.5, uGroundCol, (1.0 - smoothstep(-0.22, 0.0, h))),
-            (1.0 - smoothstep(-0.02, 0.005, h)));
+            (1.0 - smoothstep(-0.02, 0.0, h)));
 
   return col;
 }
 
 vec3 skyColor(vec3 dir) {
   dir = normalize(dir);
-  return skyWith(dir, cirrusDensity(dir));
+  return skyWith(dir, cirrusDensity(dir), 1.0);
 }
 
 // Exponential height mist, integrated analytically along the view ray.
 // Density halves every uMist.y metres of altitude, which is what hides the
-// ocean and the ice wall from the valley floor and uncovers them on the ridge.
+// ocean and the fog bank from the valley floor and uncovers them on the ridge.
 vec3 applyAerial(vec3 color, vec3 worldPos, vec3 camPos) {
   vec3 ray = worldPos - camPos;
   float dist = length(ray);
@@ -129,7 +130,7 @@ vec3 applyAerial(vec3 color, vec3 worldPos, vec3 camPos) {
   if (transmittance > 0.9985) return color;
 
   // The mist is below the cirrus deck, so it has no clouds in it.
-  vec3 mistCol = skyWith(rd, 0.0);
+  vec3 mistCol = skyWith(rd, 0.0, 1.0);
   float cosT = dot(rd, uSunDir);
   mistCol += uSunHalo * phaseHG(cosT, uMist.w) * uMist.z;
 

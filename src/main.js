@@ -6,7 +6,6 @@ import { createHeightfield } from './heightfield.js';
 import { Biomefield } from './biomefield.js';
 import { Terrain } from './terrain.js';
 import { createOcean } from './ocean.js';
-import { createIceWall } from './ice-wall.js';
 import { Trail } from './trail.js';
 import { GroundCover } from './ground-cover.js';
 import { FirstPersonControls } from './controls.js';
@@ -52,8 +51,7 @@ async function start() {
   const biomefield = new Biomefield(renderer, heightfield);
   const terrain = new Terrain(atmosphere, heightfield, biomefield);
   scene.add(terrain.group);
-  scene.add(createOcean(atmosphere));
-  scene.add(createIceWall(atmosphere, terrain.groundUniforms));
+  scene.add(createOcean(atmosphere, heightfield));
 
   const trail = new Trail(atmosphere, heightfield, terrain);
   scene.add(trail.group);
